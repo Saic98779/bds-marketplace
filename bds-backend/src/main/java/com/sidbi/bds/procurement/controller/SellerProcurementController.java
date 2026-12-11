@@ -90,9 +90,10 @@ public class SellerProcurementController {
     @Operation(summary = "List own quotations")
     public ApiResponse<PageResponse<QuotationDtos.QuotationResponse>> quotations(@RequestParam(required = false) ProcEnums.QuotationStatus status,
                                                                                  @RequestParam(required = false) String q,
+                                                                                 @RequestParam(required = false) Long rfqId,
                                                                                  @RequestParam(defaultValue = "0") int page,
                                                                                  @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(quotationService.sellerList(status, q, page, size));
+        return ApiResponse.ok(quotationService.sellerList(status, q, rfqId, page, size));
     }
 
     @GetMapping("/quotations/{quotationId}")

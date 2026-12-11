@@ -263,7 +263,7 @@ public class RfqService {
         Page<Rfq> result = rfqRepository.findAll(spec, PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "publishedAt")));
         return PageResponse.of(result, r -> mapper.rfq(r, 0,
                 sellerId == null ? null : invitationRepository.findByRfqIdAndSellerId(r.getId(), sellerId).orElse(null),
-                sellerId == null ? null : quotationRepository.findByRfqIdAndSellerId(r.getId(), sellerId).orElse(null)));
+                sellerId == null ? null : quotationRepository.findFirstByRfqIdAndSellerIdOrderByIdDesc(r.getId(), sellerId).orElse(null)));
     }
 
     @Transactional
@@ -282,7 +282,7 @@ public class RfqService {
             invitation.setStatus(ProcEnums.InvitationStatus.VIEWED);
             invitation.setViewedAt(LocalDateTime.now());
         }
-        Quotation mine = quotationRepository.findByRfqIdAndSellerId(id, sellerId).orElse(null);
+        Quotation mine = quotationRepository.findFirstByRfqIdAndSellerIdOrderByIdDesc(id, sellerId).orElse(null);
         RfqDtos.RfqSummary summary = mapper.rfq(rfq, 0, invitation, mine);
         return mapper.rfqDetail(summary, rfq, documentService.list(ProcEnums.OwnerType.RFQ, id), List.of());
     }

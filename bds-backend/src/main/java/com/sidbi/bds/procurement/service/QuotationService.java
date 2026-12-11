@@ -89,9 +89,6 @@ public class QuotationService {
             throw BusinessException.conflict("You have declined this RFQ");
         }
         assertOpen(rfq);
-        if (quotationRepository.findByRfqIdAndSellerId(rfqId, seller.userId()).isPresent()) {
-            throw BusinessException.conflict("A quotation already exists for this RFQ. Edit or revise the existing quotation.");
-        }
         Quotation quotation = new Quotation();
         quotation.setRfq(rfq);
         quotation.setSellerId(seller.userId());
@@ -179,8 +176,8 @@ public class QuotationService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<QuotationDtos.QuotationResponse> sellerList(QuotationStatus status, String q, int page, int size) {
-        return list(new QuotationFilter(status, q, CurrentUser.scopeId(), null, null), page, size, true);
+    public PageResponse<QuotationDtos.QuotationResponse> sellerList(QuotationStatus status, String q, Long rfqId, int page, int size) {
+        return list(new QuotationFilter(status, q, CurrentUser.scopeId(), null, rfqId), page, size, true);
     }
 
     @Transactional(readOnly = true)
@@ -347,8 +344,12 @@ public class QuotationService {
                 other.setStatus(QuotationStatus.REJECTED);
                 other.setShortlisted(false);
                 other.setDecisionAt(now);
-                other.setDecisionRemarks("Another provider has been selected for this requirement");
-                others.add(other.getSellerId());
+                other.setDecisionRemarks(other.getSellerId().equals(quotation.getSellerId())
+                        ? "Another of your quotations has been selected for this requirement"
+                        : "Another provider has been selected for this requirement");
+                if (!other.getSellerId().equals(quotation.getSellerId()) && !others.contains(other.getSellerId())) {
+                    others.add(other.getSellerId());
+                }
             }
         }
         Engagement engagement = engagementService.createFromSelection(quotation, buyer, request);
