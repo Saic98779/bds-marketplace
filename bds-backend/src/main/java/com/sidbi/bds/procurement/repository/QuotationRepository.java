@@ -16,7 +16,8 @@ import java.util.Optional;
 
 public interface QuotationRepository extends JpaRepository<Quotation, Long>, JpaSpecificationExecutor<Quotation> {
 
-    Optional<Quotation> findByRfqIdAndSellerId(Long rfqId, Long sellerId);
+    /** A provider may submit several quotations for one RFQ; this returns the most recent. */
+    Optional<Quotation> findFirstByRfqIdAndSellerIdOrderByIdDesc(Long rfqId, Long sellerId);
 
     @EntityGraph(attributePaths = {"rfq", "items"})
     List<Quotation> findByRfqIdAndStatusInOrderByTotalAmountAsc(Long rfqId, Collection<ProcEnums.QuotationStatus> statuses);

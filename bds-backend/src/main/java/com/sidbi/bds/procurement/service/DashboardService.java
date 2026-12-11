@@ -86,7 +86,7 @@ public class DashboardService {
                 submitted == 0 ? 0 : round(accepted * 100.0 / submitted),
                 trend,
                 rfqService.sellerInbox(null, null, null, 0, 5).content(),
-                quotationService.sellerList(null, null, 0, 5).content(),
+                quotationService.sellerList(null, null, null, 0, 5).content(),
                 engagementService.list(null, null, 0, 5).content());
     }
 

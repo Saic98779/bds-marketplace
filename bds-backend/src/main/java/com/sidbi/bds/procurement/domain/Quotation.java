@@ -16,7 +16,6 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -28,8 +27,8 @@ import java.util.List;
 
 @Entity
 @Table(name = "quotations",
-        uniqueConstraints = @UniqueConstraint(name = "uk_quotation_rfq_seller", columnNames = {"rfq_id", "seller_id"}),
         indexes = {
+                @Index(name = "ix_quotation_rfq_seller", columnList = "rfq_id, seller_id"),
                 @Index(name = "ix_quotation_seller", columnList = "seller_id"),
                 @Index(name = "ix_quotation_buyer", columnList = "buyer_id"),
                 @Index(name = "ix_quotation_status", columnList = "status")
