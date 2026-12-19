@@ -31,6 +31,7 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.bson.Document;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -182,12 +183,16 @@ public class RfqService {
         rfq.setStatusRemarks(reason);
         rfq.setClosedAt(LocalDateTime.now());
         rfqRepository.save(rfq);
-        for (Quotation q : quotationRepository.findByRfqIdAndStatusIn(id, ProcEnums.QuotationStatus.LIVE)) {
-            q.setStatus(ProcEnums.QuotationStatus.REJECTED);
-            q.setDecisionAt(LocalDateTime.now());
-            q.setDecisionRemarks("RFQ cancelled by purchaser: " + reason);
-            quotationRepository.save(q);
-        }
+        mongoTemplate.updateMulti(
+                Query.query(new Criteria().andOperator(
+                        Criteria.where("rfqId").is(id),
+                        Criteria.where("status").in(ProcEnums.QuotationStatus.LIVE)
+                )),
+                new Update()
+                        .set("status", ProcEnums.QuotationStatus.REJECTED)
+                        .set("decisionAt", LocalDateTime.now())
+                        .set("decisionRemarks", "RFQ cancelled by purchaser: " + reason),
+                Quotation.class);
         List<RfqInvitation> invitations = invitationRepository.findByRfqIdOrderByInvitedAtAsc(rfq.getId());
         notifySellers(rfq, invitations.stream().map(RfqInvitation::getSellerId).toList(), "RFQ_CANCELLED");
         notificationClient.audit("RFQ_CANCELLED", "RFQ", id, reason);
@@ -202,12 +207,16 @@ public class RfqService {
             throw BusinessException.conflict("RFQ cannot be closed in its current status");
         }
         if (rfq.getStatus() != RfqStatus.PROVIDER_SELECTED) {
-            for (Quotation q : quotationRepository.findByRfqIdAndStatusIn(id, ProcEnums.QuotationStatus.LIVE)) {
-                q.setStatus(ProcEnums.QuotationStatus.REJECTED);
-                q.setDecisionAt(LocalDateTime.now());
-                q.setDecisionRemarks("RFQ closed without selection");
-                quotationRepository.save(q);
-            }
+            mongoTemplate.updateMulti(
+                    Query.query(new Criteria().andOperator(
+                            Criteria.where("rfqId").is(id),
+                            Criteria.where("status").in(ProcEnums.QuotationStatus.LIVE)
+                    )),
+                    new Update()
+                            .set("status", ProcEnums.QuotationStatus.REJECTED)
+                            .set("decisionAt", LocalDateTime.now())
+                            .set("decisionRemarks", "RFQ closed without selection"),
+                    Quotation.class);
         }
         rfq.setStatus(RfqStatus.CLOSED);
         rfq.setStatusRemarks(remarks);
@@ -268,16 +277,18 @@ public class RfqService {
             if (invitationStatus != null) {
                 invParts.add(Criteria.where("status").is(invitationStatus));
             }
-            List<String> rfqIds = mongoTemplate.find(
-                    new Query(new Criteria().andOperator(invParts)), RfqInvitation.class)
+            Query invQuery = new Query(new Criteria().andOperator(invParts));
+            invQuery.fields().include("rfqId");
+            List<String> rfqIds = mongoTemplate.find(invQuery, RfqInvitation.class)
                     .stream().map(RfqInvitation::getRfqId).distinct().toList();
             if (rfqIds.isEmpty()) {
                 return PageResponse.empty(page, size);
             }
             parts.add(Criteria.where("_id").in(rfqIds));
         } else if (invitationStatus != null) {
-            List<String> rfqIds = mongoTemplate.find(
-                    Query.query(Criteria.where("status").is(invitationStatus)), RfqInvitation.class)
+            Query invQuery = Query.query(Criteria.where("status").is(invitationStatus));
+            invQuery.fields().include("rfqId");
+            List<String> rfqIds = mongoTemplate.find(invQuery, RfqInvitation.class)
                     .stream().map(RfqInvitation::getRfqId).distinct().toList();
             if (!rfqIds.isEmpty()) {
                 parts.add(Criteria.where("_id").in(rfqIds));
@@ -470,6 +481,7 @@ public class RfqService {
         if (summaries.isEmpty()) {
             throw BusinessException.conflict("Provider details could not be verified. Please try again.");
         }
+        List<RfqInvitation> toSave = new ArrayList<>();
         List<String> added = new ArrayList<>();
         for (String sellerId : fresh) {
             UserSummary s = summaries.get(sellerId);
@@ -484,9 +496,10 @@ public class RfqService {
             invitation.setSellerId(sellerId);
             invitation.setSellerName(s.displayName());
             invitation.setInvitedBy(invitedBy);
-            invitationRepository.save(invitation);
+            toSave.add(invitation);
             added.add(sellerId);
         }
+        invitationRepository.saveAll(toSave);
         if (notify && !added.isEmpty()) {
             notifySellers(rfq, added, "RFQ_INVITATION");
             notificationClient.audit("RFQ_PROVIDERS_INVITED", "RFQ", rfq.getId(), added.toString());
