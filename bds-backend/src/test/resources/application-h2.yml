@@ -1,5 +1,4 @@
-# Test profile — uses same MongoDB as development (requires MongoDB running)
-# H2/JPA config removed after MongoDB migration
+# Test profile — uses Flapdoodle embedded MongoDB (never touches Atlas)
 bds:
   storage:
     root: ./target/test-data

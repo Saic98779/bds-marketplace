@@ -141,6 +141,7 @@ public class CategoryService {
 
     @Transactional(readOnly = true)
     public CategoryRef resolve(String categoryId, String subcategoryId) {
+        if (categoryId == null) return null;
         ServiceCategory category = category(categoryId);
         if (!category.isActive()) {
             throw BusinessException.badRequest("Selected category is not active");
