@@ -17,7 +17,12 @@ import com.sidbi.bds.common.security.Permission;
 import com.sidbi.bds.common.security.Role;
 import com.sidbi.bds.common.util.Csv;
 import lombok.RequiredArgsConstructor;
+import org.bson.Document;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
+import org.springframework.data.mongodb.core.aggregation.GroupOperation;
+import org.springframework.data.mongodb.core.aggregation.SortOperation;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +46,7 @@ public class IdentityReportService {
     private final PurchaserProfileRepository purchaserProfileRepository;
     private final ReportExporter exporter;
     private final NotificationClient notificationClient;
+    private final MongoTemplate mongoTemplate;
 
     @Transactional(readOnly = true)
     public AdminDtos.IdentityStats stats() {
@@ -48,18 +54,8 @@ public class IdentityReportService {
         Map<String, Long> sellers = new LinkedHashMap<>();
         Map<String, Long> buyers = new LinkedHashMap<>();
         for (Enums.UserStatus status : Enums.UserStatus.values()) {
-            sellers.put(status.name(), 0L);
-            buyers.put(status.name(), 0L);
-        }
-        for (Object[] row : userRepository.countByRoleAndStatus()) {
-            Role role = (Role) row[0];
-            String status = ((Enums.UserStatus) row[1]).name();
-            long count = ((Number) row[2]).longValue();
-            if (role == Role.SELLER) {
-                sellers.put(status, count);
-            } else if (role == Role.BUYER) {
-                buyers.put(status, count);
-            }
+            sellers.put(status.name(), userRepository.countByRoleAndStatus(Role.SELLER, status));
+            buyers.put(status.name(), userRepository.countByRoleAndStatus(Role.BUYER, status));
         }
         YearMonth current = YearMonth.now();
         YearMonth start = current.minusMonths(11);
@@ -67,13 +63,13 @@ public class IdentityReportService {
         for (int i = 0; i < 12; i++) {
             trend.put(start.plusMonths(i), new long[2]);
         }
-        for (User u : userRepository.findRegisteredSince(Role.SELLER, start.atDay(1).atStartOfDay())) {
+        for (User u : userRepository.findByRoleAndCreatedAtAfter(Role.SELLER, start.atDay(1).atStartOfDay())) {
             long[] bucket = trend.get(YearMonth.from(u.getCreatedAt()));
             if (bucket != null) {
                 bucket[0]++;
             }
         }
-        for (User u : userRepository.findRegisteredSince(Role.BUYER, start.atDay(1).atStartOfDay())) {
+        for (User u : userRepository.findByRoleAndCreatedAtAfter(Role.BUYER, start.atDay(1).atStartOfDay())) {
             long[] bucket = trend.get(YearMonth.from(u.getCreatedAt()));
             if (bucket != null) {
                 bucket[1]++;
@@ -91,10 +87,10 @@ public class IdentityReportService {
                 sellers,
                 buyers,
                 points,
-                counts(sellerProfileRepository.countByState(), 12),
-                counts(sellerProfileRepository.countByProviderType(), 20),
-                counts(purchaserProfileRepository.countByType(), 20),
-                counts(purchaserProfileRepository.countByIndustry(), 12));
+                counts(groupBy("seller_profiles", "state"), 12),
+                counts(groupBy("seller_profiles", "providerType"), 20),
+                counts(groupBy("purchaser_profiles", "purchaserType"), 20),
+                counts(groupBy("purchaser_profiles", "industrySector"), 12));
     }
 
     @Transactional(readOnly = true)
@@ -103,8 +99,8 @@ public class IdentityReportService {
         ReportTable table = new ReportTable("Seller Registration Report", "Seller ID", "Organisation", "Contact", "Provider Type",
                 "Constitution", "Categories", "State", "District", "Experience (yrs)", "Status", "Rating", "Registered On", "Verified On");
         for (SellerProfile p : sellerProfileRepository.findAll(Sort.by("organisationName"))) {
-            User u = p.getUser();
-            if ((status != null && u.getStatus() != status) || (state != null && !state.isBlank() && !state.equals(p.getState()))) {
+            User u = userRepository.findById(p.getUserId()).orElse(null);
+            if (u == null || (status != null && u.getStatus() != status) || (state != null && !state.isBlank() && !state.equals(p.getState()))) {
                 continue;
             }
             table.row(u.getReferenceNo(), p.getOrganisationName(), u.getFullName(), p.getProviderType(), p.getConstitution(),
@@ -123,8 +119,8 @@ public class IdentityReportService {
         ReportTable table = new ReportTable("Purchaser Registration Report", "Purchaser ID", "Organisation", "Contact", "Purchaser Type",
                 "Industry", "State", "District", "Status", "Registered On");
         for (PurchaserProfile p : purchaserProfileRepository.findAll(Sort.by("organisationName"))) {
-            User u = p.getUser();
-            if ((status != null && u.getStatus() != status) || (state != null && !state.isBlank() && !state.equals(p.getState()))) {
+            User u = userRepository.findById(p.getUserId()).orElse(null);
+            if (u == null || (status != null && u.getStatus() != status) || (state != null && !state.isBlank() && !state.equals(p.getState()))) {
                 continue;
             }
             table.row(u.getReferenceNo(), p.getOrganisationName(), u.getFullName(), p.getPurchaserType(), p.getIndustrySector(),
@@ -132,6 +128,15 @@ public class IdentityReportService {
         }
         notificationClient.audit("REPORT_EXPORTED", "REPORT", "purchasers", format.name());
         return exporter.export(table, format, "purchaser-report");
+    }
+
+    private List<Object[]> groupBy(String collection, String field) {
+        GroupOperation group = Aggregation.group(field).count().as("count");
+        SortOperation sort = Aggregation.sort(Sort.by(Sort.Direction.DESC, "count"));
+        return mongoTemplate.aggregate(Aggregation.newAggregation(group, sort), collection, Document.class)
+                .getMappedResults().stream()
+                .map(doc -> new Object[]{doc.get("_id"), (long) doc.getInteger("count", 0)})
+                .toList();
     }
 
     private static List<AdminDtos.CountItem> counts(List<Object[]> rows, int limit) {

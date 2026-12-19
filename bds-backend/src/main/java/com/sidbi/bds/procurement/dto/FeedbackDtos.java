@@ -26,12 +26,12 @@ public final class FeedbackDtos {
     ) {
     }
 
-    public record QuestionResponse(Long id, String questionText, ProcEnums.QuestionType questionType, int displayOrder,
+    public record QuestionResponse(String id, String questionText, ProcEnums.QuestionType questionType, int displayOrder,
                                    boolean mandatory, boolean active) {
     }
 
     public record AnswerRequest(
-            @NotNull Long questionId,
+            @NotNull String questionId,
             @Min(1) @Max(5) Integer ratingValue,
             Boolean booleanValue,
             @Size(max = 2000) String textValue
@@ -46,16 +46,16 @@ public final class FeedbackDtos {
     ) {
     }
 
-    public record AnswerResponse(Long questionId, String questionText, ProcEnums.QuestionType questionType, Integer ratingValue,
+    public record AnswerResponse(String questionId, String questionText, ProcEnums.QuestionType questionType, Integer ratingValue,
                                  Boolean booleanValue, String textValue) {
     }
 
     public record ReviewResponse(
-            Long id,
-            Long engagementId,
+            String id,
+            String engagementId,
             String engagementNumber,
             String engagementTitle,
-            Long sellerId,
+            String sellerId,
             String sellerName,
             String buyerName,
             int rating,
@@ -68,7 +68,7 @@ public final class FeedbackDtos {
     ) {
     }
 
-    public record RatingSummary(Long sellerId, double average, long count, Map<Integer, Long> distribution) {
+    public record RatingSummary(String sellerId, double average, long count, Map<Integer, Long> distribution) {
     }
 
     public record VisibilityRequest(boolean visible, @Size(max = 500) String remarks) {

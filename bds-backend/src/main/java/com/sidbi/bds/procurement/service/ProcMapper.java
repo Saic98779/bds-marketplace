@@ -26,7 +26,7 @@ import java.util.List;
 @Component
 public class ProcMapper {
 
-    public RfqDtos.RfqSummary rfq(Rfq r, long quotationCount, RfqInvitation myInvitation, Quotation myQuotation) {
+    public RfqDtos.RfqSummary rfq(Rfq r, int invitedCount, long quotationCount, RfqInvitation myInvitation, Quotation myQuotation) {
         return new RfqDtos.RfqSummary(
                 r.getId(),
                 r.getRfqNumber(),
@@ -44,7 +44,7 @@ public class ProcMapper {
                 r.getSubmissionDeadline(),
                 r.getStatus(),
                 r.getDistributionMode(),
-                r.getInvitations().size(),
+                invitedCount,
                 quotationCount,
                 r.getSubmissionDeadline().isBefore(LocalDateTime.now()),
                 myInvitation != null ? myInvitation.getStatus() : null,
@@ -67,23 +67,22 @@ public class ProcMapper {
                 r.getSourceListingTitle(), r.getStatusRemarks(), r.getSelectedQuotationId(), attachments, invitations);
     }
 
-    public QuotationDtos.QuotationResponse quotation(Quotation q, UserSummary seller, List<RfqDtos.DocumentResponse> attachments,
-                                                     boolean editable, Long engagementId) {
-        Rfq r = q.getRfq();
+    public QuotationDtos.QuotationResponse quotation(Quotation q, Rfq rfq, UserSummary seller, List<RfqDtos.DocumentResponse> attachments,
+                                                     boolean editable, String engagementId) {
         return new QuotationDtos.QuotationResponse(
                 q.getId(),
                 q.getQuotationNumber(),
-                r.getId(),
-                r.getRfqNumber(),
-                r.getTitle(),
-                r.getStatus(),
-                r.getSubmissionDeadline(),
+                rfq != null ? rfq.getId() : q.getRfqId(),
+                rfq != null ? rfq.getRfqNumber() : q.getRfqNumber(),
+                rfq != null ? rfq.getTitle() : q.getRfqTitle(),
+                rfq != null ? rfq.getStatus() : null,
+                rfq != null ? rfq.getSubmissionDeadline() : null,
                 q.getSellerId(),
                 q.getSellerName(),
                 seller != null ? seller.averageRating() : null,
                 seller != null ? seller.ratingCount() : null,
                 q.getBuyerId(),
-                r.getBuyerName(),
+                rfq != null ? rfq.getBuyerName() : null,
                 q.getVersionNo(),
                 q.getStatus(),
                 q.getTechnicalProposal(),
@@ -119,18 +118,19 @@ public class ProcMapper {
     }
 
     public EngagementDtos.WorkOrderResponse workOrder(WorkOrder w, List<RfqDtos.DocumentResponse> documents) {
-        Engagement e = w.getEngagement();
-        return new EngagementDtos.WorkOrderResponse(w.getId(), w.getWorkOrderNumber(), e.getId(), e.getEngagementNumber(), e.getTitle(),
-                w.getSellerId(), e.getSellerName(), w.getBuyerId(), e.getBuyerName(), w.getStatus(), w.getRequestRemarks(),
+        return new EngagementDtos.WorkOrderResponse(w.getId(), w.getWorkOrderNumber(),
+                w.getEngagementId(), w.getEngagementNumber(), w.getEngagementTitle(),
+                w.getSellerId(), w.getSellerName(), w.getBuyerId(), w.getBuyerName(), w.getStatus(), w.getRequestRemarks(),
                 w.getRequestedAt(), w.getPoReference(), w.getWorkOrderDate(), w.getAgreedValue(), w.getStartDate(), w.getEndDate(),
                 w.getScopeSummary(), w.getTerms(), w.getBuyerRemarks(), w.getIssuedAt(), w.getAcknowledgedAt(), w.getDeclinedReason(),
                 documents, w.getCreatedAt());
     }
 
     public EngagementDtos.EngagementSummary engagement(Engagement e, ProcEnums.WorkOrderStatus workOrderStatus) {
-        return new EngagementDtos.EngagementSummary(e.getId(), e.getEngagementNumber(), e.getTitle(), e.getRfq().getId(),
-                e.getRfq().getRfqNumber(), e.getQuotation().getId(), e.getQuotation().getQuotationNumber(), e.getSellerId(),
-                e.getSellerName(), e.getBuyerId(), e.getBuyerName(), e.getQuotedValue(), e.getContractValue(), e.getStartDate(),
+        return new EngagementDtos.EngagementSummary(e.getId(), e.getEngagementNumber(), e.getTitle(),
+                e.getRfqId(), e.getRfqNumber(), e.getQuotationId(), e.getQuotationNumber(),
+                e.getSellerId(), e.getSellerName(), e.getBuyerId(), e.getBuyerName(),
+                e.getQuotedValue(), e.getContractValue(), e.getStartDate(),
                 e.getExpectedEndDate(), e.getStatus(), e.getProgressPercent(), e.getDeliveryConfirmed(), e.isFeedbackSubmitted(),
                 workOrderStatus, e.getCreatedAt(), e.getUpdatedAt());
     }
@@ -140,7 +140,7 @@ public class ProcMapper {
                 u.getToStatus(), u.getAuthorRole(), u.getAuthorName(), u.getCreatedAt());
     }
 
-    public QueryDtos.TicketSummary ticket(QueryTicket t, Long viewerId, String viewerRole) {
+    public QueryDtos.TicketSummary ticket(QueryTicket t, String viewerId, String viewerRole) {
         boolean overdue = t.getDueAt() != null && ProcEnums.TicketStatus.UNRESOLVED.contains(t.getStatus())
                 && t.getDueAt().isBefore(LocalDateTime.now());
         boolean awaiting = ProcEnums.TicketStatus.UNRESOLVED.contains(t.getStatus())
@@ -148,7 +148,7 @@ public class ProcMapper {
         return new QueryDtos.TicketSummary(t.getId(), t.getTicketNumber(), t.getTicketType(), t.getContextType(), t.getContextId(),
                 t.getContextReference(), t.getSellerId(), t.getSellerName(), t.getBuyerId(), t.getBuyerName(), t.getRaisedByRole(),
                 t.getRaisedByName(), t.getSubject(), t.getPriority(), t.getStatus(), t.isEscalated(), overdue, awaiting,
-                t.getMessages().size(), t.getDueAt(), t.getLastActivityAt(), t.getCreatedAt());
+                t.getMessageCount(), t.getDueAt(), t.getLastActivityAt(), t.getCreatedAt());
     }
 
     public QueryDtos.MessageResponse message(QueryMessage m) {

@@ -29,4 +29,8 @@ public record PageResponse<T>(
     public static <T> PageResponse<T> of(Page<T> page) {
         return of(page, Function.identity());
     }
+
+    public static <T> PageResponse<T> empty(int page, int size) {
+        return new PageResponse<>(List.of(), page, size, 0, 0, true, true);
+    }
 }

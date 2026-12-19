@@ -79,50 +79,50 @@ public class BuyerProcurementController {
 
     @GetMapping("/rfqs/{rfqId}")
     @Operation(summary = "Get own RFQ")
-    public ApiResponse<RfqDtos.RfqDetail> rfq(@PathVariable Long rfqId) {
+    public ApiResponse<RfqDtos.RfqDetail> rfq(@PathVariable String rfqId) {
         return ApiResponse.ok(rfqService.buyerDetail(rfqId));
     }
 
     @PutMapping("/rfqs/{rfqId}")
     @Operation(summary = "Update a draft RFQ")
-    public ApiResponse<RfqDtos.RfqDetail> updateRfq(@PathVariable Long rfqId, @Valid @RequestBody RfqDtos.RfqRequest request) {
+    public ApiResponse<RfqDtos.RfqDetail> updateRfq(@PathVariable String rfqId, @Valid @RequestBody RfqDtos.RfqRequest request) {
         return ApiResponse.ok("RFQ updated", rfqService.update(rfqId, request));
     }
 
     @PostMapping("/rfqs/{rfqId}/publish")
     @Operation(summary = "Publish a draft RFQ")
-    public ApiResponse<RfqDtos.RfqDetail> publish(@PathVariable Long rfqId) {
+    public ApiResponse<RfqDtos.RfqDetail> publish(@PathVariable String rfqId) {
         return ApiResponse.ok("RFQ submitted", rfqService.publish(rfqId));
     }
 
     @PostMapping("/rfqs/{rfqId}/invite")
     @Operation(summary = "Invite additional verified providers")
-    public ApiResponse<RfqDtos.RfqDetail> invite(@PathVariable Long rfqId, @Valid @RequestBody RfqDtos.InviteRequest request) {
+    public ApiResponse<RfqDtos.RfqDetail> invite(@PathVariable String rfqId, @Valid @RequestBody RfqDtos.InviteRequest request) {
         return ApiResponse.ok("Providers invited", rfqService.invite(rfqId, request.sellerIds()));
     }
 
     @PostMapping("/rfqs/{rfqId}/extend-deadline")
     @Operation(summary = "Extend the submission deadline")
-    public ApiResponse<RfqDtos.RfqDetail> extend(@PathVariable Long rfqId, @Valid @RequestBody RfqDtos.ExtendDeadlineRequest request) {
+    public ApiResponse<RfqDtos.RfqDetail> extend(@PathVariable String rfqId, @Valid @RequestBody RfqDtos.ExtendDeadlineRequest request) {
         return ApiResponse.ok("Deadline extended", rfqService.extendDeadline(rfqId, request));
     }
 
     @PostMapping("/rfqs/{rfqId}/cancel")
     @Operation(summary = "Cancel an RFQ")
-    public ApiResponse<RfqDtos.RfqDetail> cancel(@PathVariable Long rfqId, @Valid @RequestBody RequiredRemarksRequest request) {
+    public ApiResponse<RfqDtos.RfqDetail> cancel(@PathVariable String rfqId, @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("RFQ cancelled", rfqService.cancel(rfqId, request.remarks()));
     }
 
     @PostMapping("/rfqs/{rfqId}/close")
     @Operation(summary = "Close an RFQ")
-    public ApiResponse<RfqDtos.RfqDetail> close(@PathVariable Long rfqId, @Valid @RequestBody RemarksRequest request) {
+    public ApiResponse<RfqDtos.RfqDetail> close(@PathVariable String rfqId, @Valid @RequestBody RemarksRequest request) {
         return ApiResponse.ok("RFQ closed", rfqService.close(rfqId, request.remarks()));
     }
 
     @PostMapping(value = "/rfqs/{rfqId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Attach supporting documents to an RFQ")
-    public ApiResponse<RfqDtos.DocumentResponse> rfqAttachment(@PathVariable Long rfqId,
+    public ApiResponse<RfqDtos.DocumentResponse> rfqAttachment(@PathVariable String rfqId,
                                                                @RequestParam(value = "category", required = false) String category,
                                                                @RequestPart("file") MultipartFile file) {
         return ApiResponse.created("Attachment uploaded", rfqService.addAttachment(rfqId, category, file));
@@ -130,33 +130,33 @@ public class BuyerProcurementController {
 
     @GetMapping("/recommended-sellers")
     @Operation(summary = "Verified providers recommended for a category")
-    public ApiResponse<List<RfqDtos.RecommendedSeller>> recommended(@RequestParam Long categoryId,
-                                                                    @RequestParam(required = false) Long subcategoryId) {
+    public ApiResponse<List<RfqDtos.RecommendedSeller>> recommended(@RequestParam String categoryId,
+                                                                    @RequestParam(required = false) String subcategoryId) {
         return ApiResponse.ok(rfqService.recommended(categoryId, subcategoryId));
     }
 
     @GetMapping("/rfqs/{rfqId}/quotations")
     @Operation(summary = "Quotations received for an RFQ")
-    public ApiResponse<List<QuotationDtos.QuotationResponse>> rfqQuotations(@PathVariable Long rfqId) {
+    public ApiResponse<List<QuotationDtos.QuotationResponse>> rfqQuotations(@PathVariable String rfqId) {
         return ApiResponse.ok(quotationService.forRfq(rfqId));
     }
 
     @GetMapping("/rfqs/{rfqId}/comparison")
     @Operation(summary = "Side-by-side technical and financial comparison")
-    public ApiResponse<QuotationDtos.ComparisonResponse> comparison(@PathVariable Long rfqId) {
+    public ApiResponse<QuotationDtos.ComparisonResponse> comparison(@PathVariable String rfqId) {
         return ApiResponse.ok(comparisonService.get(rfqId));
     }
 
     @PostMapping("/rfqs/{rfqId}/comparison")
     @Operation(summary = "Save evaluation criteria and weighted scores")
-    public ApiResponse<QuotationDtos.ComparisonResponse> saveComparison(@PathVariable Long rfqId,
+    public ApiResponse<QuotationDtos.ComparisonResponse> saveComparison(@PathVariable String rfqId,
                                                                         @Valid @RequestBody QuotationDtos.ComparisonRequest request) {
         return ApiResponse.ok("Evaluation saved", comparisonService.save(rfqId, request));
     }
 
     @GetMapping("/rfqs/{rfqId}/comparison/export")
     @Operation(summary = "Download comparison report")
-    public ResponseEntity<byte[]> exportComparison(@PathVariable Long rfqId, @RequestParam(defaultValue = "XLSX") ReportFormat format) {
+    public ResponseEntity<byte[]> exportComparison(@PathVariable String rfqId, @RequestParam(defaultValue = "XLSX") ReportFormat format) {
         return comparisonService.export(rfqId, format);
     }
 
@@ -164,7 +164,7 @@ public class BuyerProcurementController {
     @Operation(summary = "All quotations received")
     public ApiResponse<PageResponse<QuotationDtos.QuotationResponse>> quotations(@RequestParam(required = false) ProcEnums.QuotationStatus status,
                                                                                  @RequestParam(required = false) String q,
-                                                                                 @RequestParam(required = false) Long rfqId,
+                                                                                 @RequestParam(required = false) String rfqId,
                                                                                  @RequestParam(defaultValue = "0") int page,
                                                                                  @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(quotationService.buyerList(status, q, rfqId, page, size));
@@ -172,44 +172,44 @@ public class BuyerProcurementController {
 
     @GetMapping("/quotations/{quotationId}")
     @Operation(summary = "View a quotation")
-    public ApiResponse<QuotationDtos.QuotationResponse> quotation(@PathVariable Long quotationId) {
+    public ApiResponse<QuotationDtos.QuotationResponse> quotation(@PathVariable String quotationId) {
         return ApiResponse.ok(quotationService.buyerDetail(quotationId));
     }
 
     @GetMapping("/quotations/{quotationId}/versions")
     @Operation(summary = "Version history of a quotation")
-    public ApiResponse<List<QuotationDtos.VersionResponse>> versions(@PathVariable Long quotationId) {
+    public ApiResponse<List<QuotationDtos.VersionResponse>> versions(@PathVariable String quotationId) {
         return ApiResponse.ok(quotationService.versions(quotationId));
     }
 
     @GetMapping("/quotations/{quotationId}/pdf")
     @Operation(summary = "Download quotation as PDF")
-    public ResponseEntity<byte[]> pdf(@PathVariable Long quotationId) {
+    public ResponseEntity<byte[]> pdf(@PathVariable String quotationId) {
         return quotationService.pdf(quotationId);
     }
 
     @PostMapping("/quotations/{quotationId}/shortlist")
     @Operation(summary = "Shortlist or remove from shortlist")
-    public ApiResponse<QuotationDtos.QuotationResponse> shortlist(@PathVariable Long quotationId, @RequestBody Map<String, Boolean> body) {
+    public ApiResponse<QuotationDtos.QuotationResponse> shortlist(@PathVariable String quotationId, @RequestBody Map<String, Boolean> body) {
         return ApiResponse.ok("Shortlist updated", quotationService.shortlist(quotationId, !Boolean.FALSE.equals(body.get("shortlisted"))));
     }
 
     @PostMapping("/quotations/{quotationId}/reject")
     @Operation(summary = "Reject a quotation")
-    public ApiResponse<QuotationDtos.QuotationResponse> reject(@PathVariable Long quotationId, @Valid @RequestBody RequiredRemarksRequest request) {
+    public ApiResponse<QuotationDtos.QuotationResponse> reject(@PathVariable String quotationId, @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("Quotation rejected", quotationService.reject(quotationId, request.remarks()));
     }
 
     @PostMapping("/quotations/{quotationId}/request-clarification")
     @Operation(summary = "Request clarification from the provider")
-    public ApiResponse<QuotationDtos.QuotationResponse> clarification(@PathVariable Long quotationId,
+    public ApiResponse<QuotationDtos.QuotationResponse> clarification(@PathVariable String quotationId,
                                                                       @Valid @RequestBody QuotationDtos.ClarificationRequest request) {
         return ApiResponse.ok("Clarification requested", quotationService.requestClarification(quotationId, request));
     }
 
     @PostMapping("/quotations/{quotationId}/accept")
     @Operation(summary = "Accept a quotation and select the provider")
-    public ApiResponse<EngagementDtos.EngagementDetail> accept(@PathVariable Long quotationId, @Valid @RequestBody QuotationDtos.AcceptRequest request) {
+    public ApiResponse<EngagementDtos.EngagementDetail> accept(@PathVariable String quotationId, @Valid @RequestBody QuotationDtos.AcceptRequest request) {
         return ApiResponse.ok("Provider selected. Engagement created.", quotationService.accept(quotationId, request));
     }
 
@@ -223,7 +223,7 @@ public class BuyerProcurementController {
 
     @PostMapping(value = "/work-orders/{workOrderId}/issue", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Issue a requested work order")
-    public ApiResponse<EngagementDtos.WorkOrderResponse> issue(@PathVariable Long workOrderId,
+    public ApiResponse<EngagementDtos.WorkOrderResponse> issue(@PathVariable String workOrderId,
                                                                @Valid @RequestPart("data") EngagementDtos.IssueWorkOrderRequest request,
                                                                @RequestPart(value = "file", required = false) MultipartFile file) {
         return ApiResponse.ok("Work order issued", engagementService.issueWorkOrder(workOrderId, request, file));
@@ -231,14 +231,14 @@ public class BuyerProcurementController {
 
     @PostMapping(value = "/work-orders/{workOrderId}/issue", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Issue a requested work order without attachment")
-    public ApiResponse<EngagementDtos.WorkOrderResponse> issueJson(@PathVariable Long workOrderId,
+    public ApiResponse<EngagementDtos.WorkOrderResponse> issueJson(@PathVariable String workOrderId,
                                                                    @Valid @RequestBody EngagementDtos.IssueWorkOrderRequest request) {
         return ApiResponse.ok("Work order issued", engagementService.issueWorkOrder(workOrderId, request, null));
     }
 
     @PostMapping("/work-orders/{workOrderId}/decline")
     @Operation(summary = "Decline a work order request")
-    public ApiResponse<EngagementDtos.WorkOrderResponse> declineWorkOrder(@PathVariable Long workOrderId,
+    public ApiResponse<EngagementDtos.WorkOrderResponse> declineWorkOrder(@PathVariable String workOrderId,
                                                                           @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("Work order request declined", engagementService.declineWorkOrder(workOrderId, request.remarks()));
     }
@@ -254,13 +254,13 @@ public class BuyerProcurementController {
 
     @GetMapping("/engagements/{engagementId}")
     @Operation(summary = "Engagement detail")
-    public ApiResponse<EngagementDtos.EngagementDetail> engagement(@PathVariable Long engagementId) {
+    public ApiResponse<EngagementDtos.EngagementDetail> engagement(@PathVariable String engagementId) {
         return ApiResponse.ok(engagementService.detail(engagementId));
     }
 
     @PostMapping(value = "/engagements/{engagementId}/work-order", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Issue a work order directly for an engagement")
-    public ApiResponse<EngagementDtos.WorkOrderResponse> issueDirect(@PathVariable Long engagementId,
+    public ApiResponse<EngagementDtos.WorkOrderResponse> issueDirect(@PathVariable String engagementId,
                                                                      @Valid @RequestPart("data") EngagementDtos.IssueWorkOrderRequest request,
                                                                      @RequestPart(value = "file", required = false) MultipartFile file) {
         return ApiResponse.ok("Work order issued", engagementService.issueDirect(engagementId, request, file));
@@ -268,14 +268,14 @@ public class BuyerProcurementController {
 
     @PostMapping(value = "/engagements/{engagementId}/work-order", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Issue a work order directly without attachment")
-    public ApiResponse<EngagementDtos.WorkOrderResponse> issueDirectJson(@PathVariable Long engagementId,
+    public ApiResponse<EngagementDtos.WorkOrderResponse> issueDirectJson(@PathVariable String engagementId,
                                                                          @Valid @RequestBody EngagementDtos.IssueWorkOrderRequest request) {
         return ApiResponse.ok("Work order issued", engagementService.issueDirect(engagementId, request, null));
     }
 
     @PostMapping("/engagements/{engagementId}/confirm-delivery")
     @Operation(summary = "Confirm whether the work has been delivered")
-    public ApiResponse<EngagementDtos.EngagementDetail> confirmDelivery(@PathVariable Long engagementId,
+    public ApiResponse<EngagementDtos.EngagementDetail> confirmDelivery(@PathVariable String engagementId,
                                                                         @Valid @RequestBody EngagementDtos.ConfirmDeliveryRequest request) {
         return ApiResponse.ok(Boolean.TRUE.equals(request.delivered()) ? "Delivery confirmed. Please share your feedback."
                 : "Delivery not accepted. A query has been raised with the provider.", engagementService.confirmDelivery(engagementId, request));
@@ -283,26 +283,26 @@ public class BuyerProcurementController {
 
     @PostMapping("/engagements/{engagementId}/dispute")
     @Operation(summary = "Raise a dispute on the engagement")
-    public ApiResponse<EngagementDtos.EngagementDetail> dispute(@PathVariable Long engagementId, @Valid @RequestBody EngagementDtos.ReasonRequest request) {
+    public ApiResponse<EngagementDtos.EngagementDetail> dispute(@PathVariable String engagementId, @Valid @RequestBody EngagementDtos.ReasonRequest request) {
         return ApiResponse.ok("Dispute raised and escalated", engagementService.dispute(engagementId, request.reason()));
     }
 
     @PostMapping("/engagements/{engagementId}/resume")
     @Operation(summary = "Resume a disputed engagement")
-    public ApiResponse<EngagementDtos.EngagementDetail> resume(@PathVariable Long engagementId, @Valid @RequestBody RemarksRequest request) {
+    public ApiResponse<EngagementDtos.EngagementDetail> resume(@PathVariable String engagementId, @Valid @RequestBody RemarksRequest request) {
         return ApiResponse.ok("Engagement resumed", engagementService.resume(engagementId, request.remarks()));
     }
 
     @PostMapping("/engagements/{engagementId}/cancel")
     @Operation(summary = "Cancel the engagement")
-    public ApiResponse<EngagementDtos.EngagementDetail> cancelEngagement(@PathVariable Long engagementId, @Valid @RequestBody EngagementDtos.ReasonRequest request) {
+    public ApiResponse<EngagementDtos.EngagementDetail> cancelEngagement(@PathVariable String engagementId, @Valid @RequestBody EngagementDtos.ReasonRequest request) {
         return ApiResponse.ok("Engagement cancelled", engagementService.cancel(engagementId, request.reason()));
     }
 
     @PostMapping(value = "/engagements/{engagementId}/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Upload an engagement document")
-    public ApiResponse<RfqDtos.DocumentResponse> engagementDocument(@PathVariable Long engagementId,
+    public ApiResponse<RfqDtos.DocumentResponse> engagementDocument(@PathVariable String engagementId,
                                                                     @RequestParam(value = "category", required = false) String category,
                                                                     @RequestPart("file") MultipartFile file) {
         return ApiResponse.created("Document uploaded", engagementService.addDocument(engagementId, category, file));
@@ -317,7 +317,7 @@ public class BuyerProcurementController {
     @PostMapping("/engagements/{engagementId}/feedback")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Submit star rating and feedback after delivery")
-    public ApiResponse<FeedbackDtos.ReviewResponse> feedback(@PathVariable Long engagementId, @Valid @RequestBody FeedbackDtos.FeedbackRequest request) {
+    public ApiResponse<FeedbackDtos.ReviewResponse> feedback(@PathVariable String engagementId, @Valid @RequestBody FeedbackDtos.FeedbackRequest request) {
         return ApiResponse.created("Thank you for your feedback", feedbackService.submit(engagementId, request));
     }
 }

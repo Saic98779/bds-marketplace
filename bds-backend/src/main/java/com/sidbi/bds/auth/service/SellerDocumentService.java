@@ -25,7 +25,7 @@ public class SellerDocumentService {
     private final FileStorageService storage;
 
     @Transactional
-    public void storeAll(Long userId, List<MultipartFile> files, List<Enums.DocumentType> types) {
+    public void storeAll(String userId, List<MultipartFile> files, List<Enums.DocumentType> types) {
         if (files == null || files.isEmpty()) {
             return;
         }
@@ -38,7 +38,7 @@ public class SellerDocumentService {
     }
 
     @Transactional
-    public SellerDocument store(Long userId, Enums.DocumentType type, MultipartFile file) {
+    public SellerDocument store(String userId, Enums.DocumentType type, MultipartFile file) {
         if (repository.findByUserIdOrderByCreatedAtDesc(userId).size() >= MAX_DOCUMENTS) {
             throw BusinessException.badRequest("Maximum number of documents reached");
         }
@@ -55,19 +55,19 @@ public class SellerDocumentService {
     }
 
     @Transactional(readOnly = true)
-    public List<SellerDocument> list(Long userId) {
+    public List<SellerDocument> list(String userId) {
         return repository.findByUserIdOrderByCreatedAtDesc(userId);
     }
 
     @Transactional(readOnly = true)
-    public ResponseEntity<Resource> download(Long userId, Long documentId) {
+    public ResponseEntity<Resource> download(String userId, String documentId) {
         SellerDocument document = repository.findByIdAndUserId(documentId, userId)
                 .orElseThrow(() -> BusinessException.notFound("Document not found"));
         return storage.download(folder(userId), document.getStoredName(), document.getOriginalName(), document.getContentType());
     }
 
     @Transactional
-    public void delete(Long userId, Long documentId) {
+    public void delete(String userId, String documentId) {
         SellerDocument document = repository.findByIdAndUserId(documentId, userId)
                 .orElseThrow(() -> BusinessException.notFound("Document not found"));
         if (document.isVerified()) {
@@ -78,7 +78,7 @@ public class SellerDocumentService {
     }
 
     @Transactional
-    public SellerDocument verify(Long userId, Long documentId, boolean verified, String remarks, Long adminId) {
+    public SellerDocument verify(String userId, String documentId, boolean verified, String remarks, String adminId) {
         SellerDocument document = repository.findByIdAndUserId(documentId, userId)
                 .orElseThrow(() -> BusinessException.notFound("Document not found"));
         document.setVerified(verified);
@@ -88,7 +88,7 @@ public class SellerDocumentService {
         return document;
     }
 
-    private static String folder(Long userId) {
+    private static String folder(String userId) {
         return "seller-documents/" + userId;
     }
 }

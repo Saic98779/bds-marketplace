@@ -2,7 +2,7 @@ package com.sidbi.bds.common.client.dto;
 
 public record AuditEvent(
         String service,
-        Long actorId,
+        String actorId,
         String actorRole,
         String actorName,
         String action,

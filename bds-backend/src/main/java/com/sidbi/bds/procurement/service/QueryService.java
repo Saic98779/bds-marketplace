@@ -9,7 +9,6 @@ import com.sidbi.bds.common.security.AuthUser;
 import com.sidbi.bds.common.security.CurrentUser;
 import com.sidbi.bds.common.security.Permission;
 import com.sidbi.bds.common.util.References;
-import com.sidbi.bds.common.util.Search;
 import com.sidbi.bds.procurement.domain.Engagement;
 import com.sidbi.bds.procurement.domain.ProcEnums;
 import com.sidbi.bds.procurement.domain.ProcEnums.TicketStatus;
@@ -22,16 +21,19 @@ import com.sidbi.bds.procurement.domain.WorkOrder;
 import com.sidbi.bds.procurement.dto.QueryDtos;
 import com.sidbi.bds.procurement.dto.RfqDtos;
 import com.sidbi.bds.procurement.repository.EngagementRepository;
+import com.sidbi.bds.procurement.repository.QueryMessageRepository;
 import com.sidbi.bds.procurement.repository.QueryTicketRepository;
 import com.sidbi.bds.procurement.repository.QuotationRepository;
 import com.sidbi.bds.procurement.repository.RfqInvitationRepository;
 import com.sidbi.bds.procurement.repository.RfqRepository;
 import com.sidbi.bds.procurement.repository.WorkOrderRepository;
-import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -41,12 +43,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 public class QueryService {
 
     private final QueryTicketRepository ticketRepository;
+    private final QueryMessageRepository queryMessageRepository;
     private final RfqRepository rfqRepository;
     private final RfqInvitationRepository invitationRepository;
     private final QuotationRepository quotationRepository;
@@ -56,6 +60,7 @@ public class QueryService {
     private final NotificationClient notificationClient;
     private final ActorGuard guard;
     private final ProcMapper mapper;
+    private final MongoTemplate mongoTemplate;
 
     public record TicketFilter(TicketStatus status, ProcEnums.ContextType contextType, ProcEnums.TicketType ticketType,
                                Boolean escalated, String q) {
@@ -103,6 +108,7 @@ public class QueryService {
         ticketRepository.save(ticket);
         ticket.setTicketNumber(References.of("GRV", ticket.getId()));
         message(ticket, user, request.description(), false);
+        ticketRepository.save(ticket);
         notificationClient.notify(user.userId(), "GRIEVANCE_SUBMITTED", "QUERY", "/queries/" + ticket.getId(),
                 Map.of("ticket", ticket.getTicketNumber(), "subject", ticket.getSubject()));
         notificationClient.notify(NotificationRequest.toAdmins(Permission.GRIEVANCE_MANAGE.name(), "GRIEVANCE_RECEIVED", "QUERY",
@@ -112,8 +118,8 @@ public class QueryService {
         return detailOf(ticket, user);
     }
 
-    QueryDtos.TicketDetail openContextTicket(ProcEnums.ContextType type, Long contextId, String reference, Long rfqId, Long engagementId,
-                                             Long sellerId, String sellerName, Long buyerId, String buyerName, AuthUser raiser,
+    QueryDtos.TicketDetail openContextTicket(ProcEnums.ContextType type, String contextId, String reference, String rfqId, String engagementId,
+                                             String sellerId, String sellerName, String buyerId, String buyerName, AuthUser raiser,
                                              String subject, String body, ProcEnums.Priority priority) {
         QueryTicket ticket = new QueryTicket();
         ticket.setTicketType(ProcEnums.TicketType.QUERY);
@@ -131,7 +137,8 @@ public class QueryService {
         ticketRepository.save(ticket);
         ticket.setTicketNumber(References.of("QRY", ticket.getId()));
         message(ticket, raiser, body, false);
-        Long recipient = counterparty(ticket, raiser.userId());
+        ticketRepository.save(ticket);
+        String recipient = counterparty(ticket, raiser.userId());
         notificationClient.notify(recipient, "QUERY_RAISED", "QUERY", "/queries/" + ticket.getId(),
                 Map.of("ticket", ticket.getTicketNumber(), "subject", ticket.getSubject(), "context", nz(reference),
                         "raisedBy", nz(raiser.name())));
@@ -145,47 +152,58 @@ public class QueryService {
         if (user.isAdmin()) {
             guard.admin(Permission.GRIEVANCE_MANAGE);
         }
-        Specification<QueryTicket> spec = (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (user.isAdmin()) {
-                if (filter.escalated() == null && filter.ticketType() == null) {
-                    predicates.add(cb.or(cb.isTrue(root.get("escalated")), cb.equal(root.get("ticketType"), ProcEnums.TicketType.GRIEVANCE)));
-                }
-            } else {
-                predicates.add(cb.or(cb.equal(root.get("sellerId"), user.userId()), cb.equal(root.get("buyerId"), user.userId()),
-                        cb.equal(root.get("raisedById"), user.userId())));
+        List<Criteria> parts = new ArrayList<>();
+        if (user.isAdmin()) {
+            if (filter.escalated() == null && filter.ticketType() == null) {
+                parts.add(new Criteria().orOperator(
+                        Criteria.where("escalated").is(true),
+                        Criteria.where("ticketType").is(ProcEnums.TicketType.GRIEVANCE)
+                ));
             }
-            if (filter.status() != null) {
-                predicates.add(cb.equal(root.get("status"), filter.status()));
-            }
-            if (filter.contextType() != null) {
-                predicates.add(cb.equal(root.get("contextType"), filter.contextType()));
-            }
-            if (filter.ticketType() != null) {
-                predicates.add(cb.equal(root.get("ticketType"), filter.ticketType()));
-            }
-            if (filter.escalated() != null) {
-                predicates.add(cb.equal(root.get("escalated"), filter.escalated()));
-            }
-            if (filter.q() != null && !filter.q().isBlank()) {
-                String like = Search.contains(filter.q());
-                predicates.add(cb.or(cb.like(cb.lower(root.get("subject")), like, Search.ESCAPE), cb.like(cb.lower(root.get("ticketNumber")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("contextReference")), like, Search.ESCAPE)));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
-        Page<QueryTicket> result = ticketRepository.findAll(spec, PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "lastActivityAt")));
+        } else {
+            parts.add(new Criteria().orOperator(
+                    Criteria.where("sellerId").is(user.userId()),
+                    Criteria.where("buyerId").is(user.userId()),
+                    Criteria.where("raisedById").is(user.userId())
+            ));
+        }
+        if (filter.status() != null) {
+            parts.add(Criteria.where("status").is(filter.status()));
+        }
+        if (filter.contextType() != null) {
+            parts.add(Criteria.where("contextType").is(filter.contextType()));
+        }
+        if (filter.ticketType() != null) {
+            parts.add(Criteria.where("ticketType").is(filter.ticketType()));
+        }
+        if (filter.escalated() != null) {
+            parts.add(Criteria.where("escalated").is(filter.escalated()));
+        }
+        if (filter.q() != null && !filter.q().isBlank()) {
+            String regex = ".*" + Pattern.quote(filter.q().trim()) + ".*";
+            parts.add(new Criteria().orOperator(
+                    Criteria.where("subject").regex(regex, "i"),
+                    Criteria.where("ticketNumber").regex(regex, "i"),
+                    Criteria.where("contextReference").regex(regex, "i")
+            ));
+        }
+        Criteria criteria = parts.isEmpty() ? new Criteria() : new Criteria().andOperator(parts);
+        var pageable = PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "lastActivityAt"));
+        Query query = new Query(criteria);
+        long total = mongoTemplate.count(query, QueryTicket.class);
+        List<QueryTicket> content = mongoTemplate.find(query.with(pageable), QueryTicket.class);
+        Page<QueryTicket> result = new PageImpl<>(content, pageable, total);
         return PageResponse.of(result, t -> mapper.ticket(t, user.userId(), user.role().name()));
     }
 
     @Transactional(readOnly = true)
-    public QueryDtos.TicketDetail detail(Long id) {
+    public QueryDtos.TicketDetail detail(String id) {
         AuthUser user = CurrentUser.get();
         return detailOf(accessible(id, user), user);
     }
 
     @Transactional
-    public QueryDtos.TicketDetail reply(Long id, String body) {
+    public QueryDtos.TicketDetail reply(String id, String body) {
         AuthUser user = CurrentUser.get();
         QueryTicket ticket = accessible(id, user);
         if (ticket.getStatus() == TicketStatus.CLOSED) {
@@ -194,19 +212,20 @@ public class QueryService {
         if (user.isAdmin() && !ticket.isEscalated() && ticket.getTicketType() != ProcEnums.TicketType.GRIEVANCE) {
             throw BusinessException.forbidden("Administrators can respond only to escalated queries");
         }
-        message(ticket, user, body, false);
         if (ticket.getStatus() != TicketStatus.ESCALATED) {
             ticket.setStatus(user.userId().equals(ticket.getRaisedById()) ? TicketStatus.OPEN : TicketStatus.RESPONDED);
         }
+        message(ticket, user, body, false);
+        ticketRepository.save(ticket);
         Map<String, String> params = Map.of("ticket", ticket.getTicketNumber(), "subject", ticket.getSubject(), "from", nz(user.name()));
-        for (Long recipient : recipients(ticket, user.userId())) {
+        for (String recipient : recipients(ticket, user.userId())) {
             notificationClient.notify(recipient, "QUERY_REPLIED", "QUERY", "/queries/" + id, params);
         }
         return detailOf(ticket, user);
     }
 
     @Transactional
-    public QueryDtos.TicketDetail resolve(Long id, String remarks) {
+    public QueryDtos.TicketDetail resolve(String id, String remarks) {
         AuthUser user = CurrentUser.get();
         QueryTicket ticket = accessible(id, user);
         if (!TicketStatus.UNRESOLVED.contains(ticket.getStatus())) {
@@ -219,7 +238,8 @@ public class QueryService {
         ticket.setResolvedAt(LocalDateTime.now());
         ticket.setResolutionNote(remarks);
         system(ticket, user, "Marked as resolved" + (remarks == null || remarks.isBlank() ? "" : ": " + remarks));
-        for (Long recipient : recipients(ticket, user.userId())) {
+        ticketRepository.save(ticket);
+        for (String recipient : recipients(ticket, user.userId())) {
             notificationClient.notify(recipient, "QUERY_RESOLVED", "QUERY", "/queries/" + id,
                     Map.of("ticket", ticket.getTicketNumber(), "subject", ticket.getSubject()));
         }
@@ -228,7 +248,7 @@ public class QueryService {
     }
 
     @Transactional
-    public QueryDtos.TicketDetail reopen(Long id, String remarks) {
+    public QueryDtos.TicketDetail reopen(String id, String remarks) {
         AuthUser user = CurrentUser.get();
         QueryTicket ticket = accessible(id, user);
         if (ticket.getStatus() != TicketStatus.RESOLVED) {
@@ -237,7 +257,8 @@ public class QueryService {
         ticket.setStatus(TicketStatus.REOPENED);
         ticket.setResolvedAt(null);
         system(ticket, user, "Query reopened" + (remarks == null || remarks.isBlank() ? "" : ": " + remarks));
-        for (Long recipient : recipients(ticket, user.userId())) {
+        ticketRepository.save(ticket);
+        for (String recipient : recipients(ticket, user.userId())) {
             notificationClient.notify(recipient, "QUERY_REPLIED", "QUERY", "/queries/" + id,
                     Map.of("ticket", ticket.getTicketNumber(), "subject", ticket.getSubject(), "from", nz(user.name())));
         }
@@ -246,18 +267,19 @@ public class QueryService {
     }
 
     @Transactional
-    public QueryDtos.TicketDetail escalate(Long id, String remarks) {
+    public QueryDtos.TicketDetail escalate(String id, String remarks) {
         AuthUser user = CurrentUser.get();
         QueryTicket ticket = accessible(id, user);
         if (user.isAdmin()) {
             throw BusinessException.forbidden("Escalation is raised by the parties to the query");
         }
         escalateInternal(id, remarks, user);
-        return detailOf(ticket, user);
+        QueryTicket reloaded = ticketRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Query not found"));
+        return detailOf(reloaded, user);
     }
 
-    void escalateInternal(Long id, String reason, AuthUser user) {
-        QueryTicket ticket = ticketRepository.findById(id).orElseThrow();
+    void escalateInternal(String id, String reason, AuthUser user) {
+        QueryTicket ticket = ticketRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Query not found"));
         if (ticket.isEscalated() || ticket.getStatus() == TicketStatus.CLOSED) {
             throw BusinessException.conflict("Query is already escalated or closed");
         }
@@ -266,16 +288,17 @@ public class QueryService {
         ticket.setEscalationReason(reason);
         ticket.setStatus(TicketStatus.ESCALATED);
         system(ticket, user, "Escalated to BDS Marketplace support" + (reason == null || reason.isBlank() ? "" : ": " + reason));
+        ticketRepository.save(ticket);
         notificationClient.notify(NotificationRequest.toAdmins(Permission.GRIEVANCE_MANAGE.name(), "QUERY_ESCALATED", "QUERY",
                 "/admin/grievances/" + id, Map.of("ticket", ticket.getTicketNumber(), "subject", ticket.getSubject(), "raisedBy", nz(user.name()))));
-        Long other = counterparty(ticket, user.userId());
+        String other = counterparty(ticket, user.userId());
         notificationClient.notify(other, "QUERY_ESCALATED_PARTY", "QUERY", "/queries/" + id,
                 Map.of("ticket", ticket.getTicketNumber(), "subject", ticket.getSubject()));
         notificationClient.audit("QUERY_ESCALATED", "TICKET", id, reason);
     }
 
     @Transactional
-    public QueryDtos.TicketDetail close(Long id, String remarks) {
+    public QueryDtos.TicketDetail close(String id, String remarks) {
         AuthUser user = CurrentUser.get();
         QueryTicket ticket = accessible(id, user);
         if (ticket.getStatus() == TicketStatus.CLOSED) {
@@ -294,7 +317,8 @@ public class QueryService {
             ticket.setResolutionNote(remarks);
         }
         system(ticket, user, "Query closed" + (remarks == null || remarks.isBlank() ? "" : ": " + remarks));
-        for (Long recipient : recipients(ticket, user.userId())) {
+        ticketRepository.save(ticket);
+        for (String recipient : recipients(ticket, user.userId())) {
             notificationClient.notify(recipient, "QUERY_CLOSED", "QUERY", "/queries/" + id,
                     Map.of("ticket", ticket.getTicketNumber(), "subject", ticket.getSubject(), "remarks", nz(remarks)));
         }
@@ -303,7 +327,7 @@ public class QueryService {
     }
 
     @Transactional
-    public RfqDtos.DocumentResponse addAttachment(Long id, MultipartFile file) {
+    public RfqDtos.DocumentResponse addAttachment(String id, MultipartFile file) {
         AuthUser user = CurrentUser.get();
         QueryTicket ticket = accessible(id, user);
         if (ticket.getStatus() == TicketStatus.CLOSED) {
@@ -311,14 +335,15 @@ public class QueryService {
         }
         RfqDtos.DocumentResponse response = documentService.upload(ProcEnums.OwnerType.QUERY, id, "QUERY", file);
         system(ticket, user, "Attachment added: " + response.originalName());
+        ticketRepository.save(ticket);
         return response;
     }
 
-    private Party resolve(ProcEnums.ContextType type, Long contextId, Long counterpartyId, AuthUser user) {
+    private Party resolve(ProcEnums.ContextType type, String contextId, String counterpartyId, AuthUser user) {
         return switch (type) {
             case RFQ -> {
                 Rfq rfq = rfqRepository.findById(contextId).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
-                Long sellerId;
+                String sellerId;
                 if (user.isSeller()) {
                     if (!invitationRepository.existsByRfqIdAndSellerId(contextId, user.userId())) {
                         throw BusinessException.notFound("RFQ not found");
@@ -342,23 +367,24 @@ public class QueryService {
                         || q.getStatus() == ProcEnums.QuotationStatus.DRAFT) {
                     throw BusinessException.notFound("Quotation not found");
                 }
-                yield new Party(q.getQuotationNumber(), q.getRfq().getId(), null, q.getSellerId(), q.getSellerName(), q.getBuyerId(),
-                        q.getRfq().getBuyerName());
+                Rfq rfq = rfqRepository.findById(q.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
+                yield new Party(q.getQuotationNumber(), q.getRfqId(), null, q.getSellerId(), q.getSellerName(), q.getBuyerId(),
+                        rfq.getBuyerName());
             }
             case ENGAGEMENT -> {
                 Engagement e = engagementRepository.findById(contextId).orElseThrow(() -> BusinessException.notFound("Engagement not found"));
                 if (!user.userId().equals(e.getSellerId()) && !user.userId().equals(e.getBuyerId())) {
                     throw BusinessException.notFound("Engagement not found");
                 }
-                yield new Party(e.getEngagementNumber(), e.getRfq().getId(), e.getId(), e.getSellerId(), e.getSellerName(), e.getBuyerId(), e.getBuyerName());
+                yield new Party(e.getEngagementNumber(), e.getRfqId(), e.getId(), e.getSellerId(), e.getSellerName(), e.getBuyerId(), e.getBuyerName());
             }
             case WORK_ORDER -> {
-                WorkOrder w = workOrderRepository.findWithEngagementById(contextId).orElseThrow(() -> BusinessException.notFound("Work order not found"));
+                WorkOrder w = workOrderRepository.findById(contextId).orElseThrow(() -> BusinessException.notFound("Work order not found"));
                 if (!user.userId().equals(w.getSellerId()) && !user.userId().equals(w.getBuyerId())) {
                     throw BusinessException.notFound("Work order not found");
                 }
-                Engagement e = w.getEngagement();
-                yield new Party(w.getWorkOrderNumber(), e.getRfq().getId(), e.getId(), e.getSellerId(), e.getSellerName(), e.getBuyerId(), e.getBuyerName());
+                Engagement e = engagementRepository.findById(w.getEngagementId()).orElseThrow(() -> BusinessException.notFound("Engagement not found"));
+                yield new Party(w.getWorkOrderNumber(), e.getRfqId(), e.getId(), e.getSellerId(), e.getSellerName(), e.getBuyerId(), e.getBuyerName());
             }
             case PLATFORM -> throw BusinessException.badRequest("Use grievance for platform issues");
         };
@@ -381,17 +407,18 @@ public class QueryService {
         ticket.setLastActorRole(raiser.role().name());
     }
 
-    private void message(QueryTicket ticket, AuthUser sender, String body, boolean system) {
+    private void message(QueryTicket ticket, AuthUser sender, String body, boolean systemMsg) {
         QueryMessage message = new QueryMessage();
-        message.setTicket(ticket);
+        message.setTicketId(ticket.getId());
         message.setSenderId(sender.userId());
         message.setSenderRole(sender.role().name());
         message.setSenderName(sender.name());
         message.setBody(body);
-        message.setSystemGenerated(system);
-        ticket.getMessages().add(message);
+        message.setSystemGenerated(systemMsg);
+        queryMessageRepository.save(message);
+        ticket.setMessageCount(ticket.getMessageCount() + 1);
         ticket.setLastActivityAt(LocalDateTime.now());
-        if (!system) {
+        if (!systemMsg) {
             ticket.setLastActorRole(sender.role().name());
         }
     }
@@ -400,7 +427,7 @@ public class QueryService {
         message(ticket, actor, text, true);
     }
 
-    private QueryTicket accessible(Long id, AuthUser user) {
+    private QueryTicket accessible(String id, AuthUser user) {
         QueryTicket ticket = ticketRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Query not found"));
         if (user.isAdmin()) {
             guard.admin(Permission.GRIEVANCE_MANAGE);
@@ -425,7 +452,7 @@ public class QueryService {
                 ticket.getResolutionNote(),
                 ticket.getResolvedAt(),
                 ticket.getClosedAt(),
-                ticket.getMessages().stream().map(mapper::message).toList(),
+                queryMessageRepository.findByTicketIdOrderByCreatedAtAsc(ticket.getId()).stream().map(mapper::message).toList(),
                 documentService.list(ProcEnums.OwnerType.QUERY, ticket.getId()),
                 ticket.getStatus() != TicketStatus.CLOSED && (party || adminCanAct),
                 open && (raiser || adminCanAct),
@@ -434,7 +461,7 @@ public class QueryService {
                 ticket.getStatus() != TicketStatus.CLOSED && ((raiser && ticket.getStatus() == TicketStatus.RESOLVED) || adminCanAct));
     }
 
-    private Long counterparty(QueryTicket ticket, Long actorId) {
+    private String counterparty(QueryTicket ticket, String actorId) {
         if (actorId.equals(ticket.getSellerId())) {
             return ticket.getBuyerId();
         }
@@ -444,9 +471,9 @@ public class QueryService {
         return ticket.getRaisedById();
     }
 
-    private List<Long> recipients(QueryTicket ticket, Long actorId) {
-        Map<Long, Boolean> ids = new HashMap<>();
-        for (Long id : new Long[]{ticket.getSellerId(), ticket.getBuyerId(), ticket.getRaisedById()}) {
+    private List<String> recipients(QueryTicket ticket, String actorId) {
+        Map<String, Boolean> ids = new HashMap<>();
+        for (String id : new String[]{ticket.getSellerId(), ticket.getBuyerId(), ticket.getRaisedById()}) {
             if (id != null && !id.equals(actorId)) {
                 ids.put(id, true);
             }
@@ -454,7 +481,7 @@ public class QueryService {
         return new ArrayList<>(ids.keySet());
     }
 
-    private record Party(String reference, Long rfqId, Long engagementId, Long sellerId, String sellerName, Long buyerId, String buyerName) {
+    private record Party(String reference, String rfqId, String engagementId, String sellerId, String sellerName, String buyerId, String buyerName) {
     }
 
     private static String nz(String value) {

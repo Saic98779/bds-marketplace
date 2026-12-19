@@ -66,20 +66,20 @@ public class SellerProcurementController {
 
     @GetMapping("/rfqs/{rfqId}")
     @Operation(summary = "View an RFQ shared with you")
-    public ApiResponse<RfqDtos.RfqDetail> rfq(@PathVariable Long rfqId) {
+    public ApiResponse<RfqDtos.RfqDetail> rfq(@PathVariable String rfqId) {
         return ApiResponse.ok(rfqService.sellerDetail(rfqId));
     }
 
     @PostMapping("/rfqs/{rfqId}/decline")
     @Operation(summary = "Decline to quote")
-    public ApiResponse<RfqDtos.RfqDetail> decline(@PathVariable Long rfqId, @Valid @RequestBody RfqDtos.DeclineRequest request) {
+    public ApiResponse<RfqDtos.RfqDetail> decline(@PathVariable String rfqId, @Valid @RequestBody RfqDtos.DeclineRequest request) {
         return ApiResponse.ok("RFQ declined", rfqService.decline(rfqId, request.reason()));
     }
 
     @PostMapping("/rfqs/{rfqId}/quotations")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Create a quotation as draft or submit")
-    public ApiResponse<QuotationDtos.QuotationResponse> createQuotation(@PathVariable Long rfqId,
+    public ApiResponse<QuotationDtos.QuotationResponse> createQuotation(@PathVariable String rfqId,
                                                                         @Valid @RequestBody QuotationDtos.QuotationRequest request) {
         QuotationDtos.QuotationResponse response = quotationService.create(rfqId, request);
         return ApiResponse.created(Boolean.TRUE.equals(request.submit()) ? "Quotation " + response.quotationNumber() + " submitted"
@@ -90,7 +90,7 @@ public class SellerProcurementController {
     @Operation(summary = "List own quotations")
     public ApiResponse<PageResponse<QuotationDtos.QuotationResponse>> quotations(@RequestParam(required = false) ProcEnums.QuotationStatus status,
                                                                                  @RequestParam(required = false) String q,
-                                                                                 @RequestParam(required = false) Long rfqId,
+                                                                                 @RequestParam(required = false) String rfqId,
                                                                                  @RequestParam(defaultValue = "0") int page,
                                                                                  @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(quotationService.sellerList(status, q, rfqId, page, size));
@@ -98,44 +98,44 @@ public class SellerProcurementController {
 
     @GetMapping("/quotations/{quotationId}")
     @Operation(summary = "Get own quotation")
-    public ApiResponse<QuotationDtos.QuotationResponse> quotation(@PathVariable Long quotationId) {
+    public ApiResponse<QuotationDtos.QuotationResponse> quotation(@PathVariable String quotationId) {
         return ApiResponse.ok(quotationService.sellerDetail(quotationId));
     }
 
     @PutMapping("/quotations/{quotationId}")
     @Operation(summary = "Edit a draft or submit a controlled revision")
-    public ApiResponse<QuotationDtos.QuotationResponse> update(@PathVariable Long quotationId, @Valid @RequestBody QuotationDtos.QuotationRequest request) {
+    public ApiResponse<QuotationDtos.QuotationResponse> update(@PathVariable String quotationId, @Valid @RequestBody QuotationDtos.QuotationRequest request) {
         return ApiResponse.ok("Quotation updated", quotationService.update(quotationId, request));
     }
 
     @PostMapping("/quotations/{quotationId}/submit")
     @Operation(summary = "Submit a draft quotation")
-    public ApiResponse<QuotationDtos.QuotationResponse> submit(@PathVariable Long quotationId) {
+    public ApiResponse<QuotationDtos.QuotationResponse> submit(@PathVariable String quotationId) {
         return ApiResponse.ok("Quotation submitted", quotationService.submit(quotationId));
     }
 
     @PostMapping("/quotations/{quotationId}/withdraw")
     @Operation(summary = "Withdraw a quotation")
-    public ApiResponse<QuotationDtos.QuotationResponse> withdraw(@PathVariable Long quotationId, @Valid @RequestBody RemarksRequest request) {
+    public ApiResponse<QuotationDtos.QuotationResponse> withdraw(@PathVariable String quotationId, @Valid @RequestBody RemarksRequest request) {
         return ApiResponse.ok("Quotation withdrawn", quotationService.withdraw(quotationId, request.remarks()));
     }
 
     @GetMapping("/quotations/{quotationId}/versions")
     @Operation(summary = "Version history")
-    public ApiResponse<List<QuotationDtos.VersionResponse>> versions(@PathVariable Long quotationId) {
+    public ApiResponse<List<QuotationDtos.VersionResponse>> versions(@PathVariable String quotationId) {
         return ApiResponse.ok(quotationService.versions(quotationId));
     }
 
     @GetMapping("/quotations/{quotationId}/pdf")
     @Operation(summary = "Download quotation PDF")
-    public ResponseEntity<byte[]> pdf(@PathVariable Long quotationId) {
+    public ResponseEntity<byte[]> pdf(@PathVariable String quotationId) {
         return quotationService.pdf(quotationId);
     }
 
     @PostMapping(value = "/quotations/{quotationId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Attach technical or financial documents")
-    public ApiResponse<RfqDtos.DocumentResponse> attach(@PathVariable Long quotationId,
+    public ApiResponse<RfqDtos.DocumentResponse> attach(@PathVariable String quotationId,
                                                         @RequestParam(value = "category", required = false) String category,
                                                         @RequestPart("file") MultipartFile file) {
         return ApiResponse.created("Attachment uploaded", quotationService.addAttachment(quotationId, category, file));
@@ -151,7 +151,7 @@ public class SellerProcurementController {
 
     @PostMapping("/work-orders/{workOrderId}/acknowledge")
     @Operation(summary = "Acknowledge an issued work order")
-    public ApiResponse<EngagementDtos.WorkOrderResponse> acknowledge(@PathVariable Long workOrderId) {
+    public ApiResponse<EngagementDtos.WorkOrderResponse> acknowledge(@PathVariable String workOrderId) {
         return ApiResponse.ok("Work order acknowledged", engagementService.acknowledgeWorkOrder(workOrderId));
     }
 
@@ -166,51 +166,51 @@ public class SellerProcurementController {
 
     @GetMapping("/engagements/{engagementId}")
     @Operation(summary = "Engagement detail")
-    public ApiResponse<EngagementDtos.EngagementDetail> engagement(@PathVariable Long engagementId) {
+    public ApiResponse<EngagementDtos.EngagementDetail> engagement(@PathVariable String engagementId) {
         return ApiResponse.ok(engagementService.detail(engagementId));
     }
 
     @PostMapping("/engagements/{engagementId}/work-order-request")
     @Operation(summary = "Request a work order from the purchaser")
-    public ApiResponse<EngagementDtos.WorkOrderResponse> requestWorkOrder(@PathVariable Long engagementId,
+    public ApiResponse<EngagementDtos.WorkOrderResponse> requestWorkOrder(@PathVariable String engagementId,
                                                                           @Valid @RequestBody EngagementDtos.WorkOrderRequestRequest request) {
         return ApiResponse.ok("Work order requested", engagementService.requestWorkOrder(engagementId, request.remarks()));
     }
 
     @PostMapping("/engagements/{engagementId}/start")
     @Operation(summary = "Start work after work order is issued")
-    public ApiResponse<EngagementDtos.EngagementDetail> start(@PathVariable Long engagementId) {
+    public ApiResponse<EngagementDtos.EngagementDetail> start(@PathVariable String engagementId) {
         return ApiResponse.ok("Engagement started", engagementService.start(engagementId));
     }
 
     @PostMapping("/engagements/{engagementId}/progress")
     @Operation(summary = "Post a progress update")
-    public ApiResponse<EngagementDtos.EngagementDetail> progress(@PathVariable Long engagementId, @Valid @RequestBody EngagementDtos.ProgressRequest request) {
+    public ApiResponse<EngagementDtos.EngagementDetail> progress(@PathVariable String engagementId, @Valid @RequestBody EngagementDtos.ProgressRequest request) {
         return ApiResponse.ok("Progress updated", engagementService.progress(engagementId, request));
     }
 
     @PostMapping("/engagements/{engagementId}/deliver")
     @Operation(summary = "Mark deliverables as submitted")
-    public ApiResponse<EngagementDtos.EngagementDetail> deliver(@PathVariable Long engagementId, @Valid @RequestBody EngagementDtos.DeliveryRequest request) {
+    public ApiResponse<EngagementDtos.EngagementDetail> deliver(@PathVariable String engagementId, @Valid @RequestBody EngagementDtos.DeliveryRequest request) {
         return ApiResponse.ok("Marked as delivered. Awaiting purchaser confirmation.", engagementService.deliver(engagementId, request));
     }
 
     @PostMapping("/engagements/{engagementId}/dispute")
     @Operation(summary = "Raise a dispute")
-    public ApiResponse<EngagementDtos.EngagementDetail> dispute(@PathVariable Long engagementId, @Valid @RequestBody EngagementDtos.ReasonRequest request) {
+    public ApiResponse<EngagementDtos.EngagementDetail> dispute(@PathVariable String engagementId, @Valid @RequestBody EngagementDtos.ReasonRequest request) {
         return ApiResponse.ok("Dispute raised and escalated", engagementService.dispute(engagementId, request.reason()));
     }
 
     @PostMapping("/engagements/{engagementId}/resume")
     @Operation(summary = "Resume a disputed engagement")
-    public ApiResponse<EngagementDtos.EngagementDetail> resume(@PathVariable Long engagementId, @Valid @RequestBody RemarksRequest request) {
+    public ApiResponse<EngagementDtos.EngagementDetail> resume(@PathVariable String engagementId, @Valid @RequestBody RemarksRequest request) {
         return ApiResponse.ok("Engagement resumed", engagementService.resume(engagementId, request.remarks()));
     }
 
     @PostMapping(value = "/engagements/{engagementId}/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Upload deliverables or engagement documents")
-    public ApiResponse<RfqDtos.DocumentResponse> document(@PathVariable Long engagementId,
+    public ApiResponse<RfqDtos.DocumentResponse> document(@PathVariable String engagementId,
                                                           @RequestParam(value = "category", required = false) String category,
                                                           @RequestPart("file") MultipartFile file) {
         return ApiResponse.created("Document uploaded", engagementService.addDocument(engagementId, category, file));

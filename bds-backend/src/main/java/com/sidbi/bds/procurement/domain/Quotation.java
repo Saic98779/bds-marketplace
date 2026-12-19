@@ -1,23 +1,12 @@
 package com.sidbi.bds.procurement.domain;
 
 import com.sidbi.bds.common.audit.BaseEntity;
-import jakarta.persistence.CascadeType;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.FetchType;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Index;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
-import jakarta.persistence.OneToMany;
-import jakarta.persistence.OrderBy;
-import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.Indexed;
+import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -25,103 +14,75 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
-@Entity
-@Table(name = "quotations",
-        indexes = {
-                @Index(name = "ix_quotation_rfq_seller", columnList = "rfq_id, seller_id"),
-                @Index(name = "ix_quotation_seller", columnList = "seller_id"),
-                @Index(name = "ix_quotation_buyer", columnList = "buyer_id"),
-                @Index(name = "ix_quotation_status", columnList = "status")
-        })
+@Document(collection = "quotations")
+@CompoundIndex(name = "ix_quotation_rfq_seller", def = "{'rfqId': 1, 'sellerId': 1}")
 @Getter
 @Setter
 public class Quotation extends BaseEntity {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    private String id;
 
-    @Column(name = "quotation_number", length = 30, unique = true)
+    @Indexed(unique = true, sparse = true)
     private String quotationNumber;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "rfq_id", nullable = false)
-    private Rfq rfq;
+    @Indexed
+    private String rfqId;
 
-    @Column(name = "seller_id", nullable = false)
-    private Long sellerId;
+    private String rfqNumber;
 
-    @Column(name = "seller_name", length = 200)
+    private String rfqTitle;
+
+    @Indexed
+    private String sellerId;
+
     private String sellerName;
 
-    @Column(name = "buyer_id", nullable = false)
-    private Long buyerId;
+    @Indexed
+    private String buyerId;
 
-    @Column(name = "version_no", nullable = false)
     private int versionNo;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 30)
+    @Indexed
     private ProcEnums.QuotationStatus status;
 
-    @Column(name = "technical_proposal", length = 4000)
     private String technicalProposal;
 
-    @Column(name = "methodology", length = 4000)
     private String methodology;
 
-    @Column(name = "scope_accepted", nullable = false)
     private boolean scopeAccepted = true;
 
-    @Column(name = "scope_deviations", length = 2000)
     private String scopeDeviations;
 
-    @Column(name = "deliverables", length = 4000)
     private String deliverables;
 
-    @Column(name = "timeline_days")
     private Integer timelineDays;
 
-    @Column(name = "team_composition", length = 2000)
     private String teamComposition;
 
-    @Column(name = "relevant_experience", length = 2000)
     private String relevantExperience;
 
-    @Column(name = "professional_fee", precision = 15, scale = 2)
     private BigDecimal professionalFee;
 
-    @Column(name = "tax_percent", precision = 5, scale = 2)
     private BigDecimal taxPercent;
 
-    @Column(name = "tax_amount", precision = 15, scale = 2)
     private BigDecimal taxAmount;
 
-    @Column(name = "other_expenses", precision = 15, scale = 2)
     private BigDecimal otherExpenses;
 
-    @Column(name = "total_amount", precision = 15, scale = 2)
     private BigDecimal totalAmount;
 
-    @Column(name = "payment_milestones", length = 2000)
     private String paymentMilestones;
 
-    @Column(name = "valid_until")
     private LocalDate validUntil;
 
-    @Column(name = "submitted_at")
     private LocalDateTime submittedAt;
 
-    @Column(name = "decision_at")
     private LocalDateTime decisionAt;
 
-    @Column(name = "decision_remarks", length = 1000)
     private String decisionRemarks;
 
-    @Column(name = "shortlisted", nullable = false)
     private boolean shortlisted;
 
-    @OneToMany(mappedBy = "quotation", cascade = CascadeType.ALL, orphanRemoval = true)
-    @OrderBy("displayOrder ASC")
     private List<QuotationItem> items = new ArrayList<>();
 }

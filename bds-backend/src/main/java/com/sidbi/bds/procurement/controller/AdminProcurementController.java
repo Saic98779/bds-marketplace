@@ -59,8 +59,8 @@ public class AdminProcurementController {
     @Operation(summary = "Monitor RFQs")
     public ApiResponse<PageResponse<RfqDtos.RfqSummary>> rfqs(@RequestParam(required = false) ProcEnums.RfqStatus status,
                                                               @RequestParam(required = false) String q,
-                                                              @RequestParam(required = false) Long categoryId,
-                                                              @RequestParam(required = false) Long buyerId,
+                                                              @RequestParam(required = false) String categoryId,
+                                                              @RequestParam(required = false) String buyerId,
                                                               @RequestParam(defaultValue = "0") int page,
                                                               @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(rfqService.adminList(new RfqService.RfqFilter(status, q, categoryId, buyerId), page, size));
@@ -68,26 +68,26 @@ public class AdminProcurementController {
 
     @GetMapping("/rfqs/{rfqId}")
     @Operation(summary = "RFQ detail with invited providers")
-    public ApiResponse<RfqDtos.RfqDetail> rfq(@PathVariable Long rfqId) {
+    public ApiResponse<RfqDtos.RfqDetail> rfq(@PathVariable String rfqId) {
         return ApiResponse.ok(rfqService.adminDetail(rfqId));
     }
 
     @PostMapping("/rfqs/{rfqId}/invite")
     @Operation(summary = "Administrator-assisted provider matching")
-    public ApiResponse<RfqDtos.RfqDetail> invite(@PathVariable Long rfqId, @Valid @RequestBody RfqDtos.InviteRequest request) {
+    public ApiResponse<RfqDtos.RfqDetail> invite(@PathVariable String rfqId, @Valid @RequestBody RfqDtos.InviteRequest request) {
         return ApiResponse.ok("Providers matched", rfqService.adminInvite(rfqId, request.sellerIds()));
     }
 
     @GetMapping("/rfqs/{rfqId}/recommended-sellers")
     @Operation(summary = "Recommended providers for an RFQ")
-    public ApiResponse<List<RfqDtos.RecommendedSeller>> recommended(@PathVariable Long rfqId) {
+    public ApiResponse<List<RfqDtos.RecommendedSeller>> recommended(@PathVariable String rfqId) {
         RfqDtos.RfqDetail rfq = rfqService.adminDetail(rfqId);
         return ApiResponse.ok(rfqService.recommended(rfq.summary().categoryId(), null));
     }
 
     @GetMapping("/rfqs/{rfqId}/comparison")
     @Operation(summary = "View the comparison (read-only)")
-    public ApiResponse<QuotationDtos.ComparisonResponse> comparison(@PathVariable Long rfqId) {
+    public ApiResponse<QuotationDtos.ComparisonResponse> comparison(@PathVariable String rfqId) {
         return ApiResponse.ok(comparisonService.get(rfqId));
     }
 
@@ -95,7 +95,7 @@ public class AdminProcurementController {
     @Operation(summary = "Monitor quotation submissions")
     public ApiResponse<PageResponse<QuotationDtos.QuotationResponse>> quotations(@RequestParam(required = false) ProcEnums.QuotationStatus status,
                                                                                  @RequestParam(required = false) String q,
-                                                                                 @RequestParam(required = false) Long rfqId,
+                                                                                 @RequestParam(required = false) String rfqId,
                                                                                  @RequestParam(defaultValue = "0") int page,
                                                                                  @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(quotationService.adminList(new QuotationService.QuotationFilter(status, q, null, null, rfqId), page, size));
@@ -103,7 +103,7 @@ public class AdminProcurementController {
 
     @GetMapping("/quotations/{quotationId}")
     @Operation(summary = "View a quotation (read-only)")
-    public ApiResponse<QuotationDtos.QuotationResponse> quotation(@PathVariable Long quotationId) {
+    public ApiResponse<QuotationDtos.QuotationResponse> quotation(@PathVariable String quotationId) {
         return ApiResponse.ok(quotationService.adminDetail(quotationId));
     }
 
@@ -118,7 +118,7 @@ public class AdminProcurementController {
 
     @GetMapping("/engagements/{engagementId}")
     @Operation(summary = "Engagement detail (read-only)")
-    public ApiResponse<EngagementDtos.EngagementDetail> engagement(@PathVariable Long engagementId) {
+    public ApiResponse<EngagementDtos.EngagementDetail> engagement(@PathVariable String engagementId) {
         return ApiResponse.ok(engagementService.detail(engagementId));
     }
 
@@ -135,25 +135,25 @@ public class AdminProcurementController {
 
     @GetMapping("/queries/{ticketId}")
     @Operation(summary = "Query or grievance detail")
-    public ApiResponse<QueryDtos.TicketDetail> query(@PathVariable Long ticketId) {
+    public ApiResponse<QueryDtos.TicketDetail> query(@PathVariable String ticketId) {
         return ApiResponse.ok(queryService.detail(ticketId));
     }
 
     @PostMapping("/queries/{ticketId}/messages")
     @Operation(summary = "Respond to an escalated query or grievance")
-    public ApiResponse<QueryDtos.TicketDetail> reply(@PathVariable Long ticketId, @Valid @RequestBody QueryDtos.MessageRequest request) {
+    public ApiResponse<QueryDtos.TicketDetail> reply(@PathVariable String ticketId, @Valid @RequestBody QueryDtos.MessageRequest request) {
         return ApiResponse.ok("Response sent", queryService.reply(ticketId, request.body()));
     }
 
     @PostMapping("/queries/{ticketId}/resolve")
     @Operation(summary = "Resolve an escalated query or grievance")
-    public ApiResponse<QueryDtos.TicketDetail> resolve(@PathVariable Long ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
+    public ApiResponse<QueryDtos.TicketDetail> resolve(@PathVariable String ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
         return ApiResponse.ok("Resolved", queryService.resolve(ticketId, request.remarks()));
     }
 
     @PostMapping("/queries/{ticketId}/close")
     @Operation(summary = "Close an escalated query or grievance")
-    public ApiResponse<QueryDtos.TicketDetail> close(@PathVariable Long ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
+    public ApiResponse<QueryDtos.TicketDetail> close(@PathVariable String ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
         return ApiResponse.ok("Closed", queryService.close(ticketId, request.remarks()));
     }
 
@@ -172,13 +172,13 @@ public class AdminProcurementController {
 
     @PutMapping("/feedback-questions/{questionId}")
     @Operation(summary = "Update a feedback question")
-    public ApiResponse<FeedbackDtos.QuestionResponse> updateQuestion(@PathVariable Long questionId, @Valid @RequestBody FeedbackDtos.QuestionRequest request) {
+    public ApiResponse<FeedbackDtos.QuestionResponse> updateQuestion(@PathVariable String questionId, @Valid @RequestBody FeedbackDtos.QuestionRequest request) {
         return ApiResponse.ok("Question updated", feedbackService.updateQuestion(questionId, request));
     }
 
     @GetMapping("/reviews")
     @Operation(summary = "All reviews")
-    public ApiResponse<PageResponse<FeedbackDtos.ReviewResponse>> reviews(@RequestParam(required = false) Long sellerId,
+    public ApiResponse<PageResponse<FeedbackDtos.ReviewResponse>> reviews(@RequestParam(required = false) String sellerId,
                                                                           @RequestParam(defaultValue = "0") int page,
                                                                           @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(feedbackService.adminReviews(sellerId, page, size));
@@ -186,14 +186,14 @@ public class AdminProcurementController {
 
     @PutMapping("/reviews/{reviewId}/visibility")
     @Operation(summary = "Publish or hide a review")
-    public ApiResponse<FeedbackDtos.ReviewResponse> visibility(@PathVariable Long reviewId, @Valid @RequestBody FeedbackDtos.VisibilityRequest request) {
+    public ApiResponse<FeedbackDtos.ReviewResponse> visibility(@PathVariable String reviewId, @Valid @RequestBody FeedbackDtos.VisibilityRequest request) {
         return ApiResponse.ok("Review visibility updated", feedbackService.setVisibility(reviewId, request));
     }
 
     @GetMapping("/procurement/reports/rfqs")
     @Operation(summary = "Export RFQ report")
     public ResponseEntity<byte[]> rfqReport(@RequestParam(required = false) ProcEnums.RfqStatus status,
-                                            @RequestParam(required = false) Long categoryId,
+                                            @RequestParam(required = false) String categoryId,
                                             @RequestParam(defaultValue = "XLSX") ReportFormat format) {
         return dashboardService.rfqReport(status, categoryId, format);
     }

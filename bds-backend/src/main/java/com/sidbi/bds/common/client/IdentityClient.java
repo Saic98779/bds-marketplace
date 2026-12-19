@@ -25,20 +25,20 @@ public class IdentityClient {
         this.calls = calls;
     }
 
-    public UserSummary summary(Long userId) {
+    public UserSummary summary(String userId) {
         return calls.call(() -> service.getObject().summary(userId));
     }
 
-    public Map<Long, UserSummary> summaries(Collection<Long> userIds) {
+    public Map<String, UserSummary> summaries(Collection<String> userIds) {
         if (userIds == null || userIds.isEmpty()) {
             return Map.of();
         }
-        List<Long> ids = userIds.stream().distinct().toList();
+        List<String> ids = userIds.stream().distinct().toList();
         List<UserSummary> list = calls.call(() -> service.getObject().summaries(ids));
         return list == null ? Map.of() : list.stream().collect(Collectors.toMap(UserSummary::id, Function.identity(), (a, b) -> a));
     }
 
-    public List<Long> usersWithPermission(String permission) {
+    public List<String> usersWithPermission(String permission) {
         return calls.call(() -> service.getObject().withPermission(Permission.valueOf(permission)));
     }
 
@@ -46,11 +46,11 @@ public class IdentityClient {
         return calls.call(() -> service.getObject().lookupByEmail(email));
     }
 
-    public UserContact contact(Long userId) {
+    public UserContact contact(String userId) {
         return calls.call(() -> service.getObject().contact(userId));
     }
 
-    public void updateSellerRating(Long sellerId, RatingUpdate update) {
+    public void updateSellerRating(String sellerId, RatingUpdate update) {
         calls.run(() -> service.getObject().updateRating(sellerId, update));
     }
 }

@@ -28,30 +28,30 @@ public class CatalogClient {
         this.calls = calls;
     }
 
-    public void updateSellerStatus(Long sellerId, SellerStatusUpdate update) {
+    public void updateSellerStatus(String sellerId, SellerStatusUpdate update) {
         calls.run(() -> sellerService.getObject().updateStatus(sellerId, update));
     }
 
-    public void updateSellerRating(Long sellerId, RatingUpdate update) {
+    public void updateSellerRating(String sellerId, RatingUpdate update) {
         calls.run(() -> sellerService.getObject().updateRating(sellerId, update));
     }
 
-    public ListingSummary listing(Long listingId) {
+    public ListingSummary listing(String listingId) {
         return calls.call(() -> catalogService.getObject().summary(listingId));
     }
 
-    public void recordEnquiry(Long listingId) {
+    public void recordEnquiry(String listingId) {
         try {
             calls.run(() -> catalogService.getObject().recordEnquiry(listingId));
         } catch (RuntimeException ignored) {
         }
     }
 
-    public CategoryRef resolveCategory(Long categoryId, Long subcategoryId) {
+    public CategoryRef resolveCategory(String categoryId, String subcategoryId) {
         return calls.call(() -> categoryService.getObject().resolve(categoryId, subcategoryId));
     }
 
-    public List<Long> sellersForCategory(Long categoryId, Long subcategoryId) {
+    public List<String> sellersForCategory(String categoryId, String subcategoryId) {
         return calls.call(() -> catalogService.getObject().sellersForCategory(categoryId, subcategoryId));
     }
 }

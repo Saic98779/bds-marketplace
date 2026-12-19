@@ -28,7 +28,7 @@ public class PublicProviderController {
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String state,
             @RequestParam(required = false) String district,
-            @RequestParam(required = false) Long categoryId,
+            @RequestParam(required = false) String categoryId,
             @RequestParam(required = false) Enums.ProviderType providerType,
             @RequestParam(required = false) Integer minExperience,
             @RequestParam(required = false) String deliveryMode,
@@ -42,7 +42,7 @@ public class PublicProviderController {
 
     @GetMapping("/{sellerId}")
     @Operation(summary = "Get a verified provider profile")
-    public ApiResponse<ProviderDtos.ProviderProfile> profile(@PathVariable Long sellerId) {
+    public ApiResponse<ProviderDtos.ProviderProfile> profile(@PathVariable String sellerId) {
         return ApiResponse.ok(directoryService.profile(sellerId));
     }
 }

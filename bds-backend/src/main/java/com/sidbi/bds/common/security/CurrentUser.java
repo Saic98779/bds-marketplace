@@ -28,7 +28,7 @@ public final class CurrentUser {
         return find().orElseThrow(() -> BusinessException.unauthorized("Authentication required"));
     }
 
-    public static Long id() {
+    public static String id() {
         return get().userId();
     }
 
@@ -39,7 +39,7 @@ public final class CurrentUser {
     }
 
     /** The user named in {@link #ACT_AS_HEADER} by an administrator. Always empty for other roles. */
-    public static Optional<Long> actAs() {
+    public static Optional<String> actAs() {
         if (!get().isAdmin() || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) {
             return Optional.empty();
         }
@@ -47,15 +47,11 @@ public final class CurrentUser {
         if (value == null || value.isBlank()) {
             return Optional.empty();
         }
-        try {
-            return Optional.of(Long.valueOf(value.trim()));
-        } catch (NumberFormatException ex) {
-            throw BusinessException.badRequest(ACT_AS_HEADER + " must be a numeric user id");
-        }
+        return Optional.of(value.trim());
     }
 
     /** The user whose own account a "my account" endpoint works on. Administrators must name one with {@link #ACT_AS_HEADER}. */
-    public static Long subjectId() {
+    public static String subjectId() {
         AuthUser user = get();
         if (!user.isAdmin()) {
             return user.userId();
@@ -65,14 +61,14 @@ public final class CurrentUser {
     }
 
     /** Owner filter for list queries: the caller's id, or null (all records) for an administrator not acting as a specific user. */
-    public static Long scopeId() {
+    public static String scopeId() {
         AuthUser user = get();
         return user.isAdmin() ? actAs().orElse(null) : user.userId();
     }
 
     /** Whether the caller may act on a record owned by {@code ownerId}. Administrators may act on any record. */
-    public static boolean owns(Long ownerId) {
-        Long scope = scopeId();
+    public static boolean owns(String ownerId) {
+        String scope = scopeId();
         return scope == null || scope.equals(ownerId);
     }
 }

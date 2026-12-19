@@ -67,7 +67,7 @@ public final class BuyerDtos {
     }
 
     public record BuyerProfileResponse(
-            Long userId,
+            String userId,
             String referenceNo,
             String fullName,
             String email,

@@ -34,7 +34,7 @@ public class AdminPlatformController {
     @Operation(summary = "Search the audit log")
     public ApiResponse<PageResponse<NotificationDtos.AuditResponse>> audits(
             @RequestParam(required = false) String service,
-            @RequestParam(required = false) Long actorId,
+            @RequestParam(required = false) String actorId,
             @RequestParam(required = false) String action,
             @RequestParam(required = false) String entityType,
             @RequestParam(required = false) String entityId,
@@ -64,7 +64,7 @@ public class AdminPlatformController {
 
     @PutMapping("/notification-templates/{templateId}")
     @Operation(summary = "Update a notification template")
-    public ApiResponse<NotificationDtos.TemplateResponse> updateTemplate(@PathVariable Long templateId,
+    public ApiResponse<NotificationDtos.TemplateResponse> updateTemplate(@PathVariable String templateId,
                                                                          @Valid @RequestBody NotificationDtos.TemplateRequest request) {
         return ApiResponse.ok("Template updated", service.updateTemplate(templateId, request));
     }

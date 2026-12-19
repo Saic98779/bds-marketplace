@@ -13,7 +13,7 @@ public final class NotificationDtos {
     }
 
     public record NotificationResponse(
-            Long id,
+            String id,
             String category,
             String severity,
             String title,
@@ -44,7 +44,7 @@ public final class NotificationDtos {
     }
 
     public record TemplateResponse(
-            Long id,
+            String id,
             String code,
             String category,
             String severity,
@@ -60,9 +60,9 @@ public final class NotificationDtos {
     }
 
     public record AuditResponse(
-            Long id,
+            String id,
             String serviceName,
-            Long actorId,
+            String actorId,
             String actorRole,
             String actorName,
             String action,
@@ -77,7 +77,7 @@ public final class NotificationDtos {
     public record SettingRequest(@Size(max = 2000) String value) {
     }
 
-    public record SettingResponse(Long id, String key, String value, String group, String description, boolean publicSetting,
+    public record SettingResponse(String id, String key, String value, String group, String description, boolean publicSetting,
                                   LocalDateTime updatedAt) {
     }
 

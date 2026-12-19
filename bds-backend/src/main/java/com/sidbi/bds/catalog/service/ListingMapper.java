@@ -12,24 +12,23 @@ import com.sidbi.bds.catalog.dto.ListingDtos;
 import com.sidbi.bds.common.util.Csv;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Map;
 
 @Component
 public class ListingMapper {
 
     public ListingDtos.ListingCard card(ServiceListing l, CatalogSeller seller) {
-        ServiceCategory c = l.getCategory();
-        ServiceSubcategory s = l.getSubcategory();
         return new ListingDtos.ListingCard(
                 l.getId(),
                 l.getReferenceNo(),
                 l.getTitle(),
                 l.getShortDescription() != null ? l.getShortDescription() : abbreviate(l.getDescription(), 220),
-                c.getId(),
-                c.getName(),
-                c.getIcon(),
-                s != null ? s.getId() : null,
-                s != null ? s.getName() : null,
+                l.getCategoryId(),
+                l.getCategoryName(),
+                l.getCategoryIcon(),
+                l.getSubcategoryId(),
+                l.getSubcategoryName(),
                 l.getSellerId(),
                 seller != null && seller.getSellerName() != null ? seller.getSellerName() : l.getSellerName(),
                 seller != null ? seller.getState() : null,
@@ -49,7 +48,7 @@ public class ListingMapper {
         );
     }
 
-    public ListingDtos.ListingDetail detail(ServiceListing l, CatalogSeller seller) {
+    public ListingDtos.ListingDetail detail(ServiceListing l, CatalogSeller seller, List<ServiceAttachment> attachments) {
         return new ListingDtos.ListingDetail(
                 card(l, seller),
                 l.getDescription(),
@@ -60,7 +59,7 @@ public class ListingMapper {
                 Csv.split(l.getServiceLocations()),
                 l.getDistrict(),
                 Csv.split(l.getTags()),
-                l.getAttachments().stream().map(this::attachment).toList(),
+                attachments.stream().map(this::attachment).toList(),
                 l.getModerationRemarks(),
                 l.getViewCount(),
                 l.getEnquiryCount(),
@@ -79,7 +78,9 @@ public class ListingMapper {
                 m.getActorName(), m.getActorRole(), m.getCreatedAt());
     }
 
-    public CategoryDtos.CategoryResponse category(ServiceCategory c, Map<Long, Long> categoryCounts, Map<Long, Long> subcategoryCounts, boolean activeOnly) {
+    public CategoryDtos.CategoryResponse category(ServiceCategory c, List<ServiceSubcategory> subcategories,
+                                                   Map<String, Long> categoryCounts, Map<String, Long> subcategoryCounts,
+                                                   boolean activeOnly) {
         return new CategoryDtos.CategoryResponse(
                 c.getId(),
                 c.getCode(),
@@ -91,7 +92,7 @@ public class ListingMapper {
                 Csv.split(c.getMandatoryFields()),
                 c.getEligibilityRules(),
                 categoryCounts.getOrDefault(c.getId(), 0L),
-                c.getSubcategories().stream()
+                subcategories.stream()
                         .filter(s -> !activeOnly || s.isActive())
                         .map(s -> new CategoryDtos.SubcategoryResponse(s.getId(), s.getName(), s.getDescription(), s.getDisplayOrder(),
                                 s.isActive(), subcategoryCounts.getOrDefault(s.getId(), 0L)))

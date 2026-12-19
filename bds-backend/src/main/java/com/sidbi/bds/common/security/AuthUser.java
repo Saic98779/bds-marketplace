@@ -3,7 +3,7 @@ package com.sidbi.bds.common.security;
 import java.util.Set;
 
 public record AuthUser(
-        Long userId,
+        String userId,
         String name,
         Role role,
         String status,

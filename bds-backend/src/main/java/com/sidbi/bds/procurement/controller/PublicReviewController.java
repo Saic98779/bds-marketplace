@@ -23,7 +23,7 @@ public class PublicReviewController {
 
     @GetMapping("/sellers/{sellerId}")
     @Operation(summary = "Published reviews for a provider")
-    public ApiResponse<PageResponse<FeedbackDtos.ReviewResponse>> reviews(@PathVariable Long sellerId,
+    public ApiResponse<PageResponse<FeedbackDtos.ReviewResponse>> reviews(@PathVariable String sellerId,
                                                                           @RequestParam(defaultValue = "0") int page,
                                                                           @RequestParam(defaultValue = "10") int size) {
         return ApiResponse.ok(feedbackService.publicReviews(sellerId, page, size));
@@ -31,7 +31,7 @@ public class PublicReviewController {
 
     @GetMapping("/sellers/{sellerId}/summary")
     @Operation(summary = "Rating summary for a provider")
-    public ApiResponse<FeedbackDtos.RatingSummary> summary(@PathVariable Long sellerId) {
+    public ApiResponse<FeedbackDtos.RatingSummary> summary(@PathVariable String sellerId) {
         return ApiResponse.ok(feedbackService.summary(sellerId));
     }
 }

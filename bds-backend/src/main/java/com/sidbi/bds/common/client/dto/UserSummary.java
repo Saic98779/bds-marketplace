@@ -3,7 +3,7 @@ package com.sidbi.bds.common.client.dto;
 import java.util.Set;
 
 public record UserSummary(
-        Long id,
+        String id,
         String name,
         String organisationName,
         String role,

@@ -13,7 +13,6 @@ import com.sidbi.bds.common.security.AuthUser;
 import com.sidbi.bds.common.security.CurrentUser;
 import com.sidbi.bds.common.security.Permission;
 import com.sidbi.bds.common.util.References;
-import com.sidbi.bds.common.util.Search;
 import com.sidbi.bds.procurement.domain.ProcEnums;
 import com.sidbi.bds.procurement.domain.ProcEnums.RfqStatus;
 import com.sidbi.bds.procurement.domain.Quotation;
@@ -23,13 +22,13 @@ import com.sidbi.bds.procurement.dto.RfqDtos;
 import com.sidbi.bds.procurement.repository.QuotationRepository;
 import com.sidbi.bds.procurement.repository.RfqInvitationRepository;
 import com.sidbi.bds.procurement.repository.RfqRepository;
-import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.criteria.Root;
-import jakarta.persistence.criteria.Subquery;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -38,7 +37,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -60,8 +58,9 @@ public class RfqService {
     private final DocumentService documentService;
     private final ActorGuard guard;
     private final ProcMapper mapper;
+    private final MongoTemplate mongoTemplate;
 
-    public record RfqFilter(RfqStatus status, String q, Long categoryId, Long buyerId) {
+    public record RfqFilter(RfqStatus status, String q, String categoryId, String buyerId) {
     }
 
     @Transactional
@@ -73,7 +72,10 @@ public class RfqService {
         rfq.setBuyerName(buyer.name());
         rfq.setStatus(RfqStatus.DRAFT);
         apply(rfq, request);
-        Set<Long> sellerIds = new LinkedHashSet<>(request.sellerIds() == null ? List.of() : request.sellerIds());
+        rfqRepository.save(rfq);
+        rfq.setRfqNumber(References.of("RFQ", rfq.getId()));
+        rfqRepository.save(rfq);
+        Set<String> sellerIds = new LinkedHashSet<>(request.sellerIds() == null ? List.of() : request.sellerIds());
         if (request.sourceListingId() != null) {
             ListingSummary listing = catalogClient.listing(request.sourceListingId());
             if (!listing.publiclyVisible()) {
@@ -82,10 +84,9 @@ public class RfqService {
             rfq.setSourceListingId(listing.id());
             rfq.setSourceListingTitle(listing.title());
             sellerIds.add(listing.sellerId());
+            rfqRepository.save(rfq);
             catalogClient.recordEnquiry(listing.id());
         }
-        rfqRepository.save(rfq);
-        rfq.setRfqNumber(References.of("RFQ", rfq.getId()));
         if (!sellerIds.isEmpty() && rfq.getDistributionMode() != ProcEnums.DistributionMode.ADMIN_ASSISTED) {
             addInvitations(rfq, sellerIds, "BUYER", false);
         }
@@ -97,7 +98,7 @@ public class RfqService {
     }
 
     @Transactional
-    public RfqDtos.RfqDetail update(Long id, RfqDtos.RfqRequest request) {
+    public RfqDtos.RfqDetail update(String id, RfqDtos.RfqRequest request) {
         guard.buyer(Permission.RFQ_CREATE);
         Rfq rfq = ownedByBuyer(id);
         if (rfq.getStatus() != RfqStatus.DRAFT) {
@@ -105,8 +106,12 @@ public class RfqService {
         }
         validate(request);
         apply(rfq, request);
+        rfqRepository.save(rfq);
         if (request.sellerIds() != null && rfq.getDistributionMode() == ProcEnums.DistributionMode.SELECTED) {
-            rfq.getInvitations().removeIf(i -> !request.sellerIds().contains(i.getSellerId()));
+            List<RfqInvitation> existing = invitationRepository.findByRfqIdOrderByInvitedAtAsc(rfq.getId());
+            existing.stream()
+                    .filter(i -> !request.sellerIds().contains(i.getSellerId()))
+                    .forEach(invitationRepository::delete);
             addInvitations(rfq, request.sellerIds(), "BUYER", false);
         }
         notificationClient.audit("RFQ_UPDATED", "RFQ", id, null);
@@ -117,7 +122,7 @@ public class RfqService {
     }
 
     @Transactional
-    public RfqDtos.RfqDetail publish(Long id) {
+    public RfqDtos.RfqDetail publish(String id) {
         guard.buyer(Permission.RFQ_CREATE);
         Rfq rfq = ownedByBuyer(id);
         if (rfq.getStatus() != RfqStatus.DRAFT) {
@@ -128,7 +133,7 @@ public class RfqService {
     }
 
     @Transactional
-    public RfqDtos.RfqDetail invite(Long id, List<Long> sellerIds) {
+    public RfqDtos.RfqDetail invite(String id, List<String> sellerIds) {
         guard.buyer(Permission.RFQ_CREATE);
         Rfq rfq = ownedByBuyer(id);
         if (!RfqStatus.OPEN_FOR_QUOTES.contains(rfq.getStatus()) || deadlinePassed(rfq)) {
@@ -139,7 +144,7 @@ public class RfqService {
     }
 
     @Transactional
-    public RfqDtos.RfqDetail extendDeadline(Long id, RfqDtos.ExtendDeadlineRequest request) {
+    public RfqDtos.RfqDetail extendDeadline(String id, RfqDtos.ExtendDeadlineRequest request) {
         guard.buyer(Permission.RFQ_CREATE);
         Rfq rfq = ownedByBuyer(id);
         if (!RfqStatus.ACTIVE.contains(rfq.getStatus()) && rfq.getStatus() != RfqStatus.NO_RESPONSE) {
@@ -150,17 +155,20 @@ public class RfqService {
         }
         rfq.setSubmissionDeadline(request.submissionDeadline());
         if (rfq.getStatus() == RfqStatus.NO_RESPONSE || rfq.getStatus() == RfqStatus.UNDER_EVALUATION) {
-            rfq.setStatus(quotationRepository.countByRfqIdAndStatusIn(id, ProcEnums.QuotationStatus.VISIBLE_TO_BUYER) > 0
+            rfq.setStatus(quotationRepository.countByRfqIdAndStatusIn(rfq.getId(), ProcEnums.QuotationStatus.VISIBLE_TO_BUYER) > 0
                     ? RfqStatus.RESPONSES_RECEIVED : RfqStatus.PUBLISHED);
         }
-        rfq.getInvitations().forEach(i -> i.setReminderSent(false));
-        notifySellers(rfq, rfq.getInvitations().stream().map(RfqInvitation::getSellerId).toList(), "RFQ_DEADLINE_EXTENDED");
+        rfqRepository.save(rfq);
+        List<RfqInvitation> invitations = invitationRepository.findByRfqIdOrderByInvitedAtAsc(rfq.getId());
+        invitations.forEach(i -> i.setReminderSent(false));
+        invitationRepository.saveAll(invitations);
+        notifySellers(rfq, invitations.stream().map(RfqInvitation::getSellerId).toList(), "RFQ_DEADLINE_EXTENDED");
         notificationClient.audit("RFQ_DEADLINE_EXTENDED", "RFQ", id, request.submissionDeadline().toString());
         return buyerDetailOf(rfq);
     }
 
     @Transactional
-    public RfqDtos.RfqDetail cancel(Long id, String reason) {
+    public RfqDtos.RfqDetail cancel(String id, String reason) {
         guard.buyer(null);
         Rfq rfq = ownedByBuyer(id);
         if (rfq.getStatus() == RfqStatus.PROVIDER_SELECTED || rfq.getStatus() == RfqStatus.CLOSED || rfq.getStatus() == RfqStatus.CANCELLED) {
@@ -169,18 +177,21 @@ public class RfqService {
         rfq.setStatus(RfqStatus.CANCELLED);
         rfq.setStatusRemarks(reason);
         rfq.setClosedAt(LocalDateTime.now());
+        rfqRepository.save(rfq);
         for (Quotation q : quotationRepository.findByRfqIdAndStatusIn(id, ProcEnums.QuotationStatus.LIVE)) {
             q.setStatus(ProcEnums.QuotationStatus.REJECTED);
             q.setDecisionAt(LocalDateTime.now());
             q.setDecisionRemarks("RFQ cancelled by purchaser: " + reason);
+            quotationRepository.save(q);
         }
-        notifySellers(rfq, rfq.getInvitations().stream().map(RfqInvitation::getSellerId).toList(), "RFQ_CANCELLED");
+        List<RfqInvitation> invitations = invitationRepository.findByRfqIdOrderByInvitedAtAsc(rfq.getId());
+        notifySellers(rfq, invitations.stream().map(RfqInvitation::getSellerId).toList(), "RFQ_CANCELLED");
         notificationClient.audit("RFQ_CANCELLED", "RFQ", id, reason);
         return buyerDetailOf(rfq);
     }
 
     @Transactional
-    public RfqDtos.RfqDetail close(Long id, String remarks) {
+    public RfqDtos.RfqDetail close(String id, String remarks) {
         guard.buyer(null);
         Rfq rfq = ownedByBuyer(id);
         if (rfq.getStatus() == RfqStatus.CLOSED || rfq.getStatus() == RfqStatus.CANCELLED || rfq.getStatus() == RfqStatus.DRAFT) {
@@ -191,17 +202,19 @@ public class RfqService {
                 q.setStatus(ProcEnums.QuotationStatus.REJECTED);
                 q.setDecisionAt(LocalDateTime.now());
                 q.setDecisionRemarks("RFQ closed without selection");
+                quotationRepository.save(q);
             }
         }
         rfq.setStatus(RfqStatus.CLOSED);
         rfq.setStatusRemarks(remarks);
         rfq.setClosedAt(LocalDateTime.now());
+        rfqRepository.save(rfq);
         notificationClient.audit("RFQ_CLOSED", "RFQ", id, remarks);
         return buyerDetailOf(rfq);
     }
 
     @Transactional
-    public RfqDtos.DocumentResponse addAttachment(Long id, String category, MultipartFile file) {
+    public RfqDtos.DocumentResponse addAttachment(String id, String category, MultipartFile file) {
         Rfq rfq = ownedByBuyer(id);
         if (rfq.getStatus() == RfqStatus.CLOSED || rfq.getStatus() == RfqStatus.CANCELLED) {
             throw BusinessException.conflict("Attachments cannot be added to a closed RFQ");
@@ -211,22 +224,22 @@ public class RfqService {
 
     @Transactional(readOnly = true)
     public PageResponse<RfqDtos.RfqSummary> buyerList(RfqStatus status, String q, int page, int size) {
-        Long buyerId = CurrentUser.scopeId();
-        return list(new RfqFilter(status, q, null, buyerId), page, size, null);
+        String buyerId = CurrentUser.scopeId();
+        return list(new RfqFilter(status, q, null, buyerId), page, size);
     }
 
     @Transactional(readOnly = true)
-    public RfqDtos.RfqDetail buyerDetail(Long id) {
+    public RfqDtos.RfqDetail buyerDetail(String id) {
         return buyerDetailOf(ownedByBuyer(id));
     }
 
     @Transactional(readOnly = true)
-    public List<RfqDtos.RecommendedSeller> recommended(Long categoryId, Long subcategoryId) {
-        List<Long> ids = catalogClient.sellersForCategory(categoryId, subcategoryId);
+    public List<RfqDtos.RecommendedSeller> recommended(String categoryId, String subcategoryId) {
+        List<String> ids = catalogClient.sellersForCategory(categoryId, subcategoryId);
         if (ids.isEmpty()) {
             return List.of();
         }
-        Map<Long, UserSummary> summaries = guard.summaries(ids);
+        Map<String, UserSummary> summaries = guard.summaries(ids);
         return ids.stream()
                 .map(summaries::get)
                 .filter(s -> s != null && s.active() && s.permissions() != null && s.permissions().contains(Permission.RFQ_RESPOND.name()))
@@ -238,40 +251,52 @@ public class RfqService {
 
     @Transactional(readOnly = true)
     public PageResponse<RfqDtos.RfqSummary> sellerInbox(RfqStatus status, ProcEnums.InvitationStatus invitationStatus, String q, int page, int size) {
-        Long sellerId = CurrentUser.scopeId();
-        Specification<Rfq> spec = filterSpec(new RfqFilter(status, q, null, null)).and((root, query, cb) -> {
-            if (sellerId == null) {
-                Predicate published = cb.notEqual(root.get("status"), RfqStatus.DRAFT);
-                if (invitationStatus == null) {
-                    return published;
-                }
-                Subquery<Long> withStatus = query.subquery(Long.class);
-                Root<RfqInvitation> inv = withStatus.from(RfqInvitation.class);
-                withStatus.select(inv.get("rfq").get("id")).where(cb.equal(inv.get("status"), invitationStatus));
-                return cb.and(root.get("id").in(withStatus), published);
-            }
-            Subquery<Long> invited = query.subquery(Long.class);
-            Root<RfqInvitation> inv = invited.from(RfqInvitation.class);
-            List<Predicate> conditions = new ArrayList<>();
-            conditions.add(cb.equal(inv.get("sellerId"), sellerId));
+        String sellerId = CurrentUser.scopeId();
+        var pageable = PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "publishedAt"));
+
+        List<Criteria> parts = buildCriteria(new RfqFilter(status, q, null, null));
+        parts.add(Criteria.where("status").ne(RfqStatus.DRAFT));
+
+        if (sellerId != null) {
+            // Load rfqIds where this seller is invited (optionally filtered by invitation status)
+            List<Criteria> invParts = new ArrayList<>();
+            invParts.add(Criteria.where("sellerId").is(sellerId));
             if (invitationStatus != null) {
-                conditions.add(cb.equal(inv.get("status"), invitationStatus));
+                invParts.add(Criteria.where("status").is(invitationStatus));
             }
-            invited.select(inv.get("rfq").get("id")).where(conditions.toArray(Predicate[]::new));
-            return cb.and(root.get("id").in(invited), cb.notEqual(root.get("status"), RfqStatus.DRAFT));
-        });
-        Page<Rfq> result = rfqRepository.findAll(spec, PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "publishedAt")));
+            List<String> rfqIds = mongoTemplate.find(
+                    new Query(new Criteria().andOperator(invParts)), RfqInvitation.class)
+                    .stream().map(RfqInvitation::getRfqId).distinct().toList();
+            if (rfqIds.isEmpty()) {
+                return PageResponse.empty(page, size);
+            }
+            parts.add(Criteria.where("_id").in(rfqIds));
+        } else if (invitationStatus != null) {
+            List<String> rfqIds = mongoTemplate.find(
+                    Query.query(Criteria.where("status").is(invitationStatus)), RfqInvitation.class)
+                    .stream().map(RfqInvitation::getRfqId).distinct().toList();
+            if (!rfqIds.isEmpty()) {
+                parts.add(Criteria.where("_id").in(rfqIds));
+            }
+        }
+
+        Criteria criteria = new Criteria().andOperator(parts);
+        Query query = new Query(criteria);
+        long total = mongoTemplate.count(query, Rfq.class);
+        List<Rfq> content = mongoTemplate.find(query.with(pageable), Rfq.class);
+        Page<Rfq> result = new PageImpl<>(content, pageable, total);
         return PageResponse.of(result, r -> mapper.rfq(r, 0,
+                quotationRepository.countByRfqIdAndStatusIn(r.getId(), ProcEnums.QuotationStatus.VISIBLE_TO_BUYER),
                 sellerId == null ? null : invitationRepository.findByRfqIdAndSellerId(r.getId(), sellerId).orElse(null),
                 sellerId == null ? null : quotationRepository.findFirstByRfqIdAndSellerIdOrderByIdDesc(r.getId(), sellerId).orElse(null)));
     }
 
     @Transactional
-    public RfqDtos.RfqDetail sellerDetail(Long id) {
-        Long sellerId = CurrentUser.scopeId();
+    public RfqDtos.RfqDetail sellerDetail(String id) {
+        String sellerId = CurrentUser.scopeId();
         Rfq rfq = rfq(id);
         if (sellerId == null) {
-            return mapper.rfqDetail(mapper.rfq(rfq, 0, null, null), rfq, documentService.list(ProcEnums.OwnerType.RFQ, id), List.of());
+            return mapper.rfqDetail(mapper.rfq(rfq, 0, 0, null, null), rfq, documentService.list(ProcEnums.OwnerType.RFQ, id), List.of());
         }
         RfqInvitation invitation = invitationRepository.findByRfqIdAndSellerId(id, sellerId)
                 .orElseThrow(() -> BusinessException.notFound("RFQ not found"));
@@ -281,15 +306,18 @@ public class RfqService {
         if (invitation.getStatus() == ProcEnums.InvitationStatus.INVITED) {
             invitation.setStatus(ProcEnums.InvitationStatus.VIEWED);
             invitation.setViewedAt(LocalDateTime.now());
+            invitationRepository.save(invitation);
         }
         Quotation mine = quotationRepository.findFirstByRfqIdAndSellerIdOrderByIdDesc(id, sellerId).orElse(null);
-        RfqDtos.RfqSummary summary = mapper.rfq(rfq, 0, invitation, mine);
+        RfqDtos.RfqSummary summary = mapper.rfq(rfq, 0,
+                quotationRepository.countByRfqIdAndStatusIn(id, ProcEnums.QuotationStatus.VISIBLE_TO_BUYER),
+                invitation, mine);
         return mapper.rfqDetail(summary, rfq, documentService.list(ProcEnums.OwnerType.RFQ, id), List.of());
     }
 
     @Transactional
-    public RfqDtos.RfqDetail decline(Long id, String reason) {
-        Long sellerId = guard.sellerActor(null).userId();
+    public RfqDtos.RfqDetail decline(String id, String reason) {
+        String sellerId = guard.sellerActor(null).userId();
         Rfq rfq = rfq(id);
         RfqInvitation invitation = invitationRepository.findByRfqIdAndSellerId(id, sellerId)
                 .orElseThrow(() -> BusinessException.notFound("RFQ not found"));
@@ -299,6 +327,7 @@ public class RfqService {
         invitation.setStatus(ProcEnums.InvitationStatus.DECLINED);
         invitation.setDeclineReason(reason);
         invitation.setRespondedAt(LocalDateTime.now());
+        invitationRepository.save(invitation);
         notificationClient.notify(rfq.getBuyerId(), "RFQ_DECLINED", "RFQ", "/buyer/rfqs/" + id,
                 Map.of("rfq", rfq.getRfqNumber(), "title", rfq.getTitle(), "seller", nzs(invitation.getSellerName()), "reason", reason));
         notificationClient.audit("RFQ_DECLINED", "RFQ", id, reason);
@@ -308,17 +337,17 @@ public class RfqService {
     @Transactional(readOnly = true)
     public PageResponse<RfqDtos.RfqSummary> adminList(RfqFilter filter, int page, int size) {
         guard.admin(Permission.RFQ_MONITOR);
-        return list(filter, page, size, null);
+        return list(filter, page, size);
     }
 
     @Transactional(readOnly = true)
-    public RfqDtos.RfqDetail adminDetail(Long id) {
+    public RfqDtos.RfqDetail adminDetail(String id) {
         guard.admin(Permission.RFQ_MONITOR);
         return buyerDetailOf(rfq(id));
     }
 
     @Transactional
-    public RfqDtos.RfqDetail adminInvite(Long id, List<Long> sellerIds) {
+    public RfqDtos.RfqDetail adminInvite(String id, List<String> sellerIds) {
         guard.admin(Permission.RFQ_MONITOR);
         Rfq rfq = rfq(id);
         if (rfq.getStatus() != RfqStatus.SUBMITTED && !RfqStatus.OPEN_FOR_QUOTES.contains(rfq.getStatus())) {
@@ -332,45 +361,46 @@ public class RfqService {
         if (wasSubmitted) {
             rfq.setStatus(RfqStatus.PUBLISHED);
             rfq.setPublishedAt(LocalDateTime.now());
-            notifySellers(rfq, rfq.getInvitations().stream().map(RfqInvitation::getSellerId).toList(), "RFQ_INVITATION");
+            rfqRepository.save(rfq);
+            List<RfqInvitation> invitations = invitationRepository.findByRfqIdOrderByInvitedAtAsc(rfq.getId());
+            notifySellers(rfq, invitations.stream().map(RfqInvitation::getSellerId).toList(), "RFQ_INVITATION");
             notificationClient.notify(rfq.getBuyerId(), "RFQ_PUBLISHED", "RFQ", "/buyer/rfqs/" + id,
-                    Map.of("rfq", rfq.getRfqNumber(), "title", rfq.getTitle(), "count", String.valueOf(rfq.getInvitations().size())));
+                    Map.of("rfq", rfq.getRfqNumber(), "title", rfq.getTitle(), "count", String.valueOf(invitations.size())));
         }
         notificationClient.audit("RFQ_ADMIN_MATCHED", "RFQ", id, sellerIds.toString());
         return buyerDetailOf(rfq);
     }
 
-    PageResponse<RfqDtos.RfqSummary> list(RfqFilter filter, int page, int size, Long sellerId) {
-        Page<Rfq> result = rfqRepository.findAll(filterSpec(filter), PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt")));
-        Map<Long, Long> counts = quotationCounts(result.getContent().stream().map(Rfq::getId).toList());
-        return PageResponse.of(result, r -> mapper.rfq(r, counts.getOrDefault(r.getId(), 0L), null, null));
-    }
-
-    Map<Long, Long> quotationCounts(Collection<Long> rfqIds) {
-        Map<Long, Long> counts = new HashMap<>();
-        if (rfqIds.isEmpty()) {
-            return counts;
-        }
-        for (Object[] row : quotationRepository.countByRfqIds(rfqIds, ProcEnums.QuotationStatus.VISIBLE_TO_BUYER)) {
-            counts.put((Long) row[0], ((Number) row[1]).longValue());
-        }
-        return counts;
+    PageResponse<RfqDtos.RfqSummary> list(RfqFilter filter, int page, int size) {
+        var pageable = PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        List<Criteria> parts = buildCriteria(filter);
+        Criteria criteria = parts.isEmpty() ? new Criteria() : new Criteria().andOperator(parts);
+        Query query = new Query(criteria);
+        long total = mongoTemplate.count(query, Rfq.class);
+        List<Rfq> content = mongoTemplate.find(query.with(pageable), Rfq.class);
+        Page<Rfq> result = new PageImpl<>(content, pageable, total);
+        return PageResponse.of(result, r -> mapper.rfq(r,
+                (int) invitationRepository.countByRfqId(r.getId()),
+                quotationRepository.countByRfqIdAndStatusIn(r.getId(), ProcEnums.QuotationStatus.VISIBLE_TO_BUYER),
+                null, null));
     }
 
     RfqDtos.RfqDetail buyerDetailOf(Rfq rfq) {
         long count = quotationRepository.countByRfqIdAndStatusIn(rfq.getId(), ProcEnums.QuotationStatus.VISIBLE_TO_BUYER);
-        Map<Long, UserSummary> sellers = guard.summaries(rfq.getInvitations().stream().map(RfqInvitation::getSellerId).toList());
-        List<RfqDtos.InvitationResponse> invitations = rfq.getInvitations().stream()
+        List<RfqInvitation> invitations = invitationRepository.findByRfqIdOrderByInvitedAtAsc(rfq.getId());
+        Map<String, UserSummary> sellers = guard.summaries(invitations.stream().map(RfqInvitation::getSellerId).toList());
+        List<RfqDtos.InvitationResponse> invitationResponses = invitations.stream()
                 .map(i -> mapper.invitation(i, sellers.get(i.getSellerId())))
                 .toList();
-        return mapper.rfqDetail(mapper.rfq(rfq, count, null, null), rfq, documentService.list(ProcEnums.OwnerType.RFQ, rfq.getId()), invitations);
+        return mapper.rfqDetail(mapper.rfq(rfq, invitations.size(), count, null, null), rfq,
+                documentService.list(ProcEnums.OwnerType.RFQ, rfq.getId()), invitationResponses);
     }
 
-    Rfq rfq(Long id) {
+    Rfq rfq(String id) {
         return rfqRepository.findById(id).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
     }
 
-    Rfq ownedByBuyer(Long id) {
+    Rfq ownedByBuyer(String id) {
         Rfq rfq = rfq(id);
         if (!CurrentUser.owns(rfq.getBuyerId())) {
             throw BusinessException.notFound("RFQ not found");
@@ -384,6 +414,7 @@ public class RfqService {
         }
         if (rfq.getDistributionMode() == ProcEnums.DistributionMode.ADMIN_ASSISTED) {
             rfq.setStatus(RfqStatus.SUBMITTED);
+            rfqRepository.save(rfq);
             notificationClient.notify(NotificationRequest.toAdmins(Permission.RFQ_MONITOR.name(), "RFQ_ADMIN_ASSIST", "RFQ",
                     "/admin/rfqs/" + rfq.getId(), Map.of("rfq", rfq.getRfqNumber(), "title", rfq.getTitle(), "buyer", nzs(rfq.getBuyerName()))));
             notificationClient.notify(rfq.getBuyerId(), "RFQ_SUBMITTED", "RFQ", "/buyer/rfqs/" + rfq.getId(),
@@ -392,41 +423,44 @@ public class RfqService {
             return;
         }
         if (rfq.getDistributionMode() == ProcEnums.DistributionMode.RECOMMENDED) {
-            List<Long> recommended = recommended(rfq.getCategoryId(), rfq.getSubcategoryId()).stream().map(RfqDtos.RecommendedSeller::sellerId).toList();
+            List<String> recommended = recommended(rfq.getCategoryId(), rfq.getSubcategoryId()).stream().map(RfqDtos.RecommendedSeller::sellerId).toList();
             if (recommended.isEmpty() && rfq.getSubcategoryId() != null) {
                 recommended = recommended(rfq.getCategoryId(), null).stream().map(RfqDtos.RecommendedSeller::sellerId).toList();
             }
             addInvitations(rfq, recommended, "SYSTEM", false);
         }
-        if (rfq.getInvitations().isEmpty()) {
+        List<RfqInvitation> invitations = invitationRepository.findByRfqIdOrderByInvitedAtAsc(rfq.getId());
+        if (invitations.isEmpty()) {
             throw BusinessException.unprocessable("Select at least one verified provider, or choose administrator-assisted matching");
         }
         rfq.setStatus(RfqStatus.PUBLISHED);
         rfq.setPublishedAt(LocalDateTime.now());
-        notifySellers(rfq, rfq.getInvitations().stream().map(RfqInvitation::getSellerId).toList(), "RFQ_INVITATION");
+        rfqRepository.save(rfq);
+        notifySellers(rfq, invitations.stream().map(RfqInvitation::getSellerId).toList(), "RFQ_INVITATION");
         notificationClient.notify(rfq.getBuyerId(), "RFQ_PUBLISHED", "RFQ", "/buyer/rfqs/" + rfq.getId(),
-                Map.of("rfq", rfq.getRfqNumber(), "title", rfq.getTitle(), "count", String.valueOf(rfq.getInvitations().size())));
-        notificationClient.audit("RFQ_PUBLISHED", "RFQ", rfq.getId(), rfq.getInvitations().size() + " providers invited");
+                Map.of("rfq", rfq.getRfqNumber(), "title", rfq.getTitle(), "count", String.valueOf(invitations.size())));
+        notificationClient.audit("RFQ_PUBLISHED", "RFQ", rfq.getId(), invitations.size() + " providers invited");
     }
 
-    private void addInvitations(Rfq rfq, Collection<Long> sellerIds, String invitedBy, boolean notify) {
+    private void addInvitations(Rfq rfq, Collection<String> sellerIds, String invitedBy, boolean notify) {
         if (sellerIds == null || sellerIds.isEmpty()) {
             return;
         }
-        Set<Long> existing = new LinkedHashSet<>(rfq.getInvitations().stream().map(RfqInvitation::getSellerId).toList());
-        List<Long> fresh = sellerIds.stream().filter(id -> !existing.contains(id)).distinct().toList();
+        List<RfqInvitation> existingList = invitationRepository.findByRfqIdOrderByInvitedAtAsc(rfq.getId());
+        Set<String> existing = new LinkedHashSet<>(existingList.stream().map(RfqInvitation::getSellerId).toList());
+        List<String> fresh = sellerIds.stream().filter(id -> !existing.contains(id)).distinct().toList();
         if (fresh.isEmpty()) {
             return;
         }
         if (existing.size() + fresh.size() > MAX_INVITES) {
             throw BusinessException.badRequest("An RFQ can be shared with at most " + MAX_INVITES + " providers");
         }
-        Map<Long, UserSummary> summaries = guard.summaries(fresh);
+        Map<String, UserSummary> summaries = guard.summaries(fresh);
         if (summaries.isEmpty()) {
             throw BusinessException.conflict("Provider details could not be verified. Please try again.");
         }
-        List<Long> added = new ArrayList<>();
-        for (Long sellerId : fresh) {
+        List<String> added = new ArrayList<>();
+        for (String sellerId : fresh) {
             UserSummary s = summaries.get(sellerId);
             if (s == null || !"SELLER".equals(s.role())) {
                 throw BusinessException.badRequest("Provider " + sellerId + " was not found");
@@ -435,11 +469,11 @@ public class RfqService {
                 throw BusinessException.badRequest(s.displayName() + " is not an approved and active provider");
             }
             RfqInvitation invitation = new RfqInvitation();
-            invitation.setRfq(rfq);
+            invitation.setRfqId(rfq.getId());
             invitation.setSellerId(sellerId);
             invitation.setSellerName(s.displayName());
             invitation.setInvitedBy(invitedBy);
-            rfq.getInvitations().add(invitation);
+            invitationRepository.save(invitation);
             added.add(sellerId);
         }
         if (notify && !added.isEmpty()) {
@@ -448,7 +482,7 @@ public class RfqService {
         }
     }
 
-    private void notifySellers(Rfq rfq, List<Long> sellerIds, String template) {
+    private void notifySellers(Rfq rfq, List<String> sellerIds, String template) {
         if (sellerIds.isEmpty()) {
             return;
         }
@@ -501,27 +535,26 @@ public class RfqService {
         return rfq.getSubmissionDeadline().isBefore(LocalDateTime.now());
     }
 
-    private static Specification<Rfq> filterSpec(RfqFilter filter) {
-        return (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (filter.status() != null) {
-                predicates.add(cb.equal(root.get("status"), filter.status()));
-            }
-            if (filter.categoryId() != null) {
-                predicates.add(cb.equal(root.get("categoryId"), filter.categoryId()));
-            }
-            if (filter.buyerId() != null) {
-                predicates.add(cb.equal(root.get("buyerId"), filter.buyerId()));
-            }
-            if (filter.q() != null && !filter.q().isBlank()) {
-                String like = Search.contains(filter.q());
-                predicates.add(cb.or(cb.like(cb.lower(root.get("title")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("rfqNumber")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("categoryName")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("buyerName")), like, Search.ESCAPE)));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
+    private List<Criteria> buildCriteria(RfqFilter filter) {
+        List<Criteria> parts = new ArrayList<>();
+        if (filter.status() != null) {
+            parts.add(Criteria.where("status").is(filter.status()));
+        }
+        if (filter.categoryId() != null && !filter.categoryId().isBlank()) {
+            parts.add(Criteria.where("categoryId").is(filter.categoryId()));
+        }
+        if (filter.buyerId() != null && !filter.buyerId().isBlank()) {
+            parts.add(Criteria.where("buyerId").is(filter.buyerId()));
+        }
+        if (filter.q() != null && !filter.q().isBlank()) {
+            String regex = "(?i).*" + java.util.regex.Pattern.quote(filter.q()) + ".*";
+            parts.add(new Criteria().orOperator(
+                    Criteria.where("title").regex(regex),
+                    Criteria.where("rfqNumber").regex(regex),
+                    Criteria.where("categoryName").regex(regex),
+                    Criteria.where("buyerName").regex(regex)));
+        }
+        return parts;
     }
 
     private static double nz(Double value) {

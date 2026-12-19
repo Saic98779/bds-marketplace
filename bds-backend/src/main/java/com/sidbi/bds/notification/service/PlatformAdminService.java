@@ -19,14 +19,16 @@ import com.sidbi.bds.notification.repository.AuditLogRepository;
 import com.sidbi.bds.notification.repository.NotificationRepository;
 import com.sidbi.bds.notification.repository.NotificationTemplateRepository;
 import com.sidbi.bds.notification.repository.PlatformSettingRepository;
-import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.actuate.health.HealthEndpoint;
 import org.springframework.boot.actuate.health.Status;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,8 +54,9 @@ public class PlatformAdminService {
     private final NotificationRepository notificationRepository;
     private final HealthEndpoint healthEndpoint;
     private final ReportExporter exporter;
+    private final MongoTemplate mongoTemplate;
 
-    public record AuditFilter(String service, Long actorId, String action, String entityType, String entityId, String q,
+    public record AuditFilter(String service, String actorId, String action, String entityType, String entityId, String q,
                               LocalDate from, LocalDate to) {
     }
 
@@ -75,14 +78,20 @@ public class PlatformAdminService {
     @Transactional(readOnly = true)
     public PageResponse<NotificationDtos.AuditResponse> audits(AuditFilter filter, int page, int size) {
         CurrentUser.require(Permission.AUDIT_VIEW);
-        Page<AuditLog> result = auditRepository.findAll(spec(filter), PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt")));
+        var pageable = PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Query query = buildAuditQuery(filter);
+        long total = mongoTemplate.count(query, AuditLog.class);
+        List<AuditLog> content = mongoTemplate.find(query.with(pageable), AuditLog.class);
+        Page<AuditLog> result = new PageImpl<>(content, pageable, total);
         return PageResponse.of(result, this::map);
     }
 
     @Transactional(readOnly = true)
     public ResponseEntity<byte[]> exportAudits(AuditFilter filter, ReportFormat format) {
         CurrentUser.require(Permission.AUDIT_VIEW);
-        List<AuditLog> logs = auditRepository.findAll(spec(filter), PageRequest.of(0, 5000, Sort.by(Sort.Direction.DESC, "createdAt"))).getContent();
+        Query query = buildAuditQuery(filter);
+        query.with(Sort.by(Sort.Direction.DESC, "createdAt")).limit(5000);
+        List<AuditLog> logs = mongoTemplate.find(query, AuditLog.class);
         ReportTable table = new ReportTable("Audit Log", "Timestamp", "Service", "Actor", "Role", "Action", "Entity", "Entity ID", "Details", "IP Address");
         for (AuditLog l : logs) {
             table.row(l.getCreatedAt().format(STAMP), l.getServiceName(), l.getActorName(), l.getActorRole(), l.getAction(),
@@ -98,7 +107,7 @@ public class PlatformAdminService {
     }
 
     @Transactional
-    public NotificationDtos.TemplateResponse updateTemplate(Long id, NotificationDtos.TemplateRequest request) {
+    public NotificationDtos.TemplateResponse updateTemplate(String id, NotificationDtos.TemplateRequest request) {
         CurrentUser.require(Permission.SETTINGS_MANAGE);
         NotificationTemplate template = templateRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Template not found"));
         template.setTitle(request.title());
@@ -113,6 +122,7 @@ public class PlatformAdminService {
         template.setSmsEnabled(Boolean.TRUE.equals(request.smsEnabled()));
         template.setActive(request.active() == null || request.active());
         template.setDescription(request.description());
+        templateRepository.save(template);
         audit("TEMPLATE_UPDATED", "NOTIFICATION_TEMPLATE", template.getCode());
         return map(template);
     }
@@ -135,6 +145,7 @@ public class PlatformAdminService {
         CurrentUser.require(Permission.SETTINGS_MANAGE);
         PlatformSetting setting = settingRepository.findByKey(key).orElseThrow(() -> BusinessException.notFound("Setting not found"));
         setting.setValue(request.value());
+        settingRepository.save(setting);
         audit("SETTING_UPDATED", "PLATFORM_SETTING", key);
         return map(setting);
     }
@@ -145,20 +156,9 @@ public class PlatformAdminService {
         boolean allUp = Status.UP.equals(status);
         List<NotificationDtos.ServiceHealth> services = List.of(
                 new NotificationDtos.ServiceHealth("bds-backend", 1, allUp ? "UP" : "DEGRADED", List.of()));
-        long sent = 0;
-        long failed = 0;
-        long skipped = 0;
-        for (Object[] row : notificationRepository.countByEmailStatus()) {
-            Notification.DeliveryStatus s = (Notification.DeliveryStatus) row[0];
-            long c = ((Number) row[1]).longValue();
-            switch (s) {
-                case SENT -> sent = c;
-                case FAILED -> failed = c;
-                case SKIPPED -> skipped = c;
-                default -> {
-                }
-            }
-        }
+        long sent = mongoTemplate.count(Query.query(Criteria.where("emailStatus").is(Notification.DeliveryStatus.SENT.name())), Notification.class);
+        long failed = mongoTemplate.count(Query.query(Criteria.where("emailStatus").is(Notification.DeliveryStatus.FAILED.name())), Notification.class);
+        long skipped = mongoTemplate.count(Query.query(Criteria.where("emailStatus").is(Notification.DeliveryStatus.SKIPPED.name())), Notification.class);
         return new NotificationDtos.SystemHealth(allUp ? "UP" : "DEGRADED", services, sent, failed, skipped, LocalDateTime.now());
     }
 
@@ -183,35 +183,36 @@ public class PlatformAdminService {
                 s.isPublicSetting(), s.getUpdatedAt());
     }
 
-    private static Specification<AuditLog> spec(AuditFilter filter) {
-        return (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (filter.service() != null && !filter.service().isBlank()) {
-                predicates.add(cb.equal(root.get("serviceName"), filter.service()));
-            }
-            if (filter.actorId() != null) {
-                predicates.add(cb.equal(root.get("actorId"), filter.actorId()));
-            }
-            if (filter.action() != null && !filter.action().isBlank()) {
-                predicates.add(cb.like(root.get("action"), Search.containsExact(filter.action().trim().toUpperCase(Locale.ROOT)), Search.ESCAPE));
-            }
-            if (filter.entityType() != null && !filter.entityType().isBlank()) {
-                predicates.add(cb.equal(root.get("entityType"), filter.entityType()));
-            }
-            if (filter.entityId() != null && !filter.entityId().isBlank()) {
-                predicates.add(cb.equal(root.get("entityId"), filter.entityId()));
-            }
-            if (filter.q() != null && !filter.q().isBlank()) {
-                String like = Search.contains(filter.q());
-                predicates.add(cb.or(cb.like(cb.lower(root.get("actorName")), like, Search.ESCAPE), cb.like(cb.lower(root.get("details")), like, Search.ESCAPE)));
-            }
-            if (filter.from() != null) {
-                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), filter.from().atStartOfDay()));
-            }
-            if (filter.to() != null) {
-                predicates.add(cb.lessThan(root.get("createdAt"), filter.to().plusDays(1).atStartOfDay()));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
+    private Query buildAuditQuery(AuditFilter filter) {
+        List<Criteria> parts = new ArrayList<>();
+        if (filter.service() != null && !filter.service().isBlank()) {
+            parts.add(Criteria.where("serviceName").is(filter.service()));
+        }
+        if (filter.actorId() != null && !filter.actorId().isBlank()) {
+            parts.add(Criteria.where("actorId").is(filter.actorId()));
+        }
+        if (filter.action() != null && !filter.action().isBlank()) {
+            parts.add(Criteria.where("action").regex(Search.containsExact(filter.action().trim().toUpperCase(Locale.ROOT)).replace("%", ".*").replace("_", ".")));
+        }
+        if (filter.entityType() != null && !filter.entityType().isBlank()) {
+            parts.add(Criteria.where("entityType").is(filter.entityType()));
+        }
+        if (filter.entityId() != null && !filter.entityId().isBlank()) {
+            parts.add(Criteria.where("entityId").is(filter.entityId()));
+        }
+        if (filter.q() != null && !filter.q().isBlank()) {
+            String regex = "(?i).*" + java.util.regex.Pattern.quote(filter.q()) + ".*";
+            parts.add(new Criteria().orOperator(
+                    Criteria.where("actorName").regex(regex),
+                    Criteria.where("details").regex(regex)));
+        }
+        if (filter.from() != null) {
+            parts.add(Criteria.where("createdAt").gte(filter.from().atStartOfDay()));
+        }
+        if (filter.to() != null) {
+            parts.add(Criteria.where("createdAt").lt(filter.to().plusDays(1).atStartOfDay()));
+        }
+        Criteria criteria = parts.isEmpty() ? new Criteria() : new Criteria().andOperator(parts);
+        return new Query(criteria);
     }
 }

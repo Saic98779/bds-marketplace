@@ -61,7 +61,7 @@ public class ProcurementScheduler {
             q.setStatus(QuotationStatus.EXPIRED);
             q.setDecisionRemarks("Quotation validity lapsed");
             notificationClient.notify(q.getSellerId(), "QUOTATION_EXPIRED", "QUOTATION", "/seller/quotations/" + q.getId(),
-                    Map.of("quotation", q.getQuotationNumber() == null ? "" : q.getQuotationNumber(), "rfq", q.getRfq().getRfqNumber()));
+                    Map.of("quotation", q.getQuotationNumber() == null ? "" : q.getQuotationNumber(), "rfq", q.getRfqNumber() == null ? "" : q.getRfqNumber()));
         }
     }
 
@@ -69,10 +69,14 @@ public class ProcurementScheduler {
     @Transactional
     public void sendReminders() {
         LocalDateTime now = LocalDateTime.now();
-        for (RfqInvitation invitation : invitationRepository.dueForReminder(
-                EnumSet.of(ProcEnums.InvitationStatus.INVITED, ProcEnums.InvitationStatus.VIEWED), RfqStatus.OPEN_FOR_QUOTES,
-                now, now.plusHours(reminderHours))) {
-            Rfq rfq = invitation.getRfq();
+        for (RfqInvitation invitation : invitationRepository.findByReminderSentFalseAndStatusIn(
+                EnumSet.of(ProcEnums.InvitationStatus.INVITED, ProcEnums.InvitationStatus.VIEWED))) {
+            Rfq rfq = rfqRepository.findById(invitation.getRfqId()).orElse(null);
+            if (rfq == null || !RfqStatus.OPEN_FOR_QUOTES.contains(rfq.getStatus())
+                    || rfq.getSubmissionDeadline() == null
+                    || rfq.getSubmissionDeadline().isAfter(now.plusHours(reminderHours))) {
+                continue;
+            }
             invitation.setReminderSent(true);
             notificationClient.notify(invitation.getSellerId(), "RFQ_DEADLINE_REMINDER", "RFQ", "/seller/rfqs/" + rfq.getId(),
                     Map.of("rfq", rfq.getRfqNumber(), "title", rfq.getTitle(), "deadline", rfq.getSubmissionDeadline().format(DEADLINE)));

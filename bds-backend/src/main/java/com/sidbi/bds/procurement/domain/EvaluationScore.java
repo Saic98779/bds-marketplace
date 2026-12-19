@@ -1,43 +1,32 @@
 package com.sidbi.bds.procurement.domain;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Index;
-import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.Indexed;
+import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
-@Entity
-@Table(name = "evaluation_scores", indexes = @Index(name = "ix_scores_rfq", columnList = "rfq_id"))
+@Document(collection = "evaluation_scores")
 @Getter
 @Setter
 public class EvaluationScore {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
+    private String id;
 
-    @Column(name = "rfq_id", nullable = false)
-    private Long rfqId;
+    @Indexed
+    private String rfqId;
 
-    @Column(name = "quotation_id", nullable = false)
-    private Long quotationId;
+    private String quotationId;
 
-    @Column(name = "criterion_id", nullable = false)
-    private Long criterionId;
+    private String criterionId;
 
-    @Column(name = "score_value", nullable = false, precision = 4, scale = 1)
     private BigDecimal score;
 
-    @Column(name = "scored_by")
-    private Long scoredBy;
+    private String scoredBy;
 
-    @Column(name = "scored_at", nullable = false)
     private LocalDateTime scoredAt = LocalDateTime.now();
 }

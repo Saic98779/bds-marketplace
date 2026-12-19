@@ -1,8 +1,8 @@
 package com.sidbi.bds.catalog.service;
 
 import com.sidbi.bds.catalog.domain.CatalogSeller;
+import com.sidbi.bds.catalog.domain.ServiceListing;
 import com.sidbi.bds.catalog.repository.CatalogSellerRepository;
-import com.sidbi.bds.catalog.repository.ServiceListingRepository;
 import com.sidbi.bds.common.client.IdentityClient;
 import com.sidbi.bds.common.client.dto.RatingUpdate;
 import com.sidbi.bds.common.client.dto.SellerStatusUpdate;
@@ -12,6 +12,10 @@ import com.sidbi.bds.common.security.AuthUser;
 import com.sidbi.bds.common.security.CurrentUser;
 import com.sidbi.bds.common.security.Permission;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,8 +30,8 @@ import java.util.stream.Collectors;
 public class CatalogSellerService {
 
     private final CatalogSellerRepository repository;
-    private final ServiceListingRepository listingRepository;
     private final IdentityClient identityClient;
+    private final MongoTemplate mongoTemplate;
 
     @Transactional
     public CatalogSeller requirePublishingSeller() {
@@ -35,7 +39,7 @@ public class CatalogSellerService {
         if (!user.isSeller() && !user.isAdmin()) {
             throw BusinessException.forbidden("Only sellers can manage service listings");
         }
-        Long sellerId = CurrentUser.subjectId();
+        String sellerId = CurrentUser.subjectId();
         UserSummary summary = identityClient.summary(sellerId);
         if (!"SELLER".equals(summary.role())) {
             throw BusinessException.badRequest("User " + sellerId + " is not a service provider");
@@ -51,7 +55,7 @@ public class CatalogSellerService {
     }
 
     @Transactional
-    public CatalogSeller ensureSeller(Long sellerId) {
+    public CatalogSeller ensureSeller(String sellerId) {
         UserSummary summary = identityClient.summary(sellerId);
         if (!"SELLER".equals(summary.role())) {
             throw BusinessException.badRequest("Selected user is not a seller");
@@ -61,16 +65,20 @@ public class CatalogSellerService {
     }
 
     @Transactional
-    public void updateStatus(Long sellerId, SellerStatusUpdate update) {
+    public void updateStatus(String sellerId, SellerStatusUpdate update) {
         CatalogSeller seller = upsert(sellerId, update.active(), update.sellerName(), update.state(), null, null);
         if (update.sellerName() != null) {
-            listingRepository.renameSeller(sellerId, update.sellerName());
+            mongoTemplate.updateMulti(
+                    Query.query(Criteria.where("sellerId").is(sellerId)),
+                    new Update().set("sellerName", update.sellerName()),
+                    ServiceListing.class);
         }
         seller.setUpdatedAt(LocalDateTime.now());
+        repository.save(seller);
     }
 
     @Transactional
-    public void updateRating(Long sellerId, RatingUpdate update) {
+    public void updateRating(String sellerId, RatingUpdate update) {
         CatalogSeller seller = repository.findById(sellerId).orElseGet(() -> {
             CatalogSeller s = new CatalogSeller();
             s.setSellerId(sellerId);
@@ -83,7 +91,7 @@ public class CatalogSellerService {
     }
 
     @Transactional(readOnly = true)
-    public Map<Long, CatalogSeller> lookup(Collection<Long> sellerIds) {
+    public Map<String, CatalogSeller> lookup(Collection<String> sellerIds) {
         if (sellerIds.isEmpty()) {
             return Map.of();
         }
@@ -91,11 +99,11 @@ public class CatalogSellerService {
     }
 
     @Transactional(readOnly = true)
-    public CatalogSeller find(Long sellerId) {
+    public CatalogSeller find(String sellerId) {
         return repository.findById(sellerId).orElse(null);
     }
 
-    private CatalogSeller upsert(Long sellerId, boolean active, String name, String state, Double rating, Integer ratingCount) {
+    private CatalogSeller upsert(String sellerId, boolean active, String name, String state, Double rating, Integer ratingCount) {
         CatalogSeller seller = repository.findById(sellerId).orElseGet(() -> {
             CatalogSeller s = new CatalogSeller();
             s.setSellerId(sellerId);

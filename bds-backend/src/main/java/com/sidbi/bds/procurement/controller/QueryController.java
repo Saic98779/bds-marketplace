@@ -57,44 +57,44 @@ public class QueryController {
 
     @GetMapping("/queries/{ticketId}")
     @Operation(summary = "Query detail with conversation")
-    public ApiResponse<QueryDtos.TicketDetail> detail(@PathVariable Long ticketId) {
+    public ApiResponse<QueryDtos.TicketDetail> detail(@PathVariable String ticketId) {
         return ApiResponse.ok(queryService.detail(ticketId));
     }
 
     @PostMapping("/queries/{ticketId}/messages")
     @Operation(summary = "Reply to a query")
-    public ApiResponse<QueryDtos.TicketDetail> reply(@PathVariable Long ticketId, @Valid @RequestBody QueryDtos.MessageRequest request) {
+    public ApiResponse<QueryDtos.TicketDetail> reply(@PathVariable String ticketId, @Valid @RequestBody QueryDtos.MessageRequest request) {
         return ApiResponse.ok("Reply sent", queryService.reply(ticketId, request.body()));
     }
 
     @PostMapping("/queries/{ticketId}/resolve")
     @Operation(summary = "Mark a query as resolved")
-    public ApiResponse<QueryDtos.TicketDetail> resolve(@PathVariable Long ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
+    public ApiResponse<QueryDtos.TicketDetail> resolve(@PathVariable String ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
         return ApiResponse.ok("Query resolved", queryService.resolve(ticketId, request.remarks()));
     }
 
     @PostMapping("/queries/{ticketId}/reopen")
     @Operation(summary = "Reopen a resolved query")
-    public ApiResponse<QueryDtos.TicketDetail> reopen(@PathVariable Long ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
+    public ApiResponse<QueryDtos.TicketDetail> reopen(@PathVariable String ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
         return ApiResponse.ok("Query reopened", queryService.reopen(ticketId, request.remarks()));
     }
 
     @PostMapping("/queries/{ticketId}/escalate")
     @Operation(summary = "Escalate a query to platform support")
-    public ApiResponse<QueryDtos.TicketDetail> escalate(@PathVariable Long ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
+    public ApiResponse<QueryDtos.TicketDetail> escalate(@PathVariable String ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
         return ApiResponse.ok("Query escalated", queryService.escalate(ticketId, request.remarks()));
     }
 
     @PostMapping("/queries/{ticketId}/close")
     @Operation(summary = "Close a resolved query")
-    public ApiResponse<QueryDtos.TicketDetail> close(@PathVariable Long ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
+    public ApiResponse<QueryDtos.TicketDetail> close(@PathVariable String ticketId, @Valid @RequestBody QueryDtos.StatusRequest request) {
         return ApiResponse.ok("Query closed", queryService.close(ticketId, request.remarks()));
     }
 
     @PostMapping(value = "/queries/{ticketId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Attach a file to a query")
-    public ApiResponse<RfqDtos.DocumentResponse> attach(@PathVariable Long ticketId, @RequestPart("file") MultipartFile file) {
+    public ApiResponse<RfqDtos.DocumentResponse> attach(@PathVariable String ticketId, @RequestPart("file") MultipartFile file) {
         return ApiResponse.created("Attachment uploaded", queryService.addAttachment(ticketId, file));
     }
 
@@ -108,13 +108,13 @@ public class QueryController {
 
     @GetMapping("/documents/{documentId}/download")
     @Operation(summary = "Download an RFQ, quotation, work order, engagement or query document")
-    public ResponseEntity<Resource> download(@PathVariable Long documentId) {
+    public ResponseEntity<Resource> download(@PathVariable String documentId) {
         return documentService.download(documentId);
     }
 
     @DeleteMapping("/documents/{documentId}")
     @Operation(summary = "Remove a document you uploaded")
-    public ApiResponse<Void> delete(@PathVariable Long documentId) {
+    public ApiResponse<Void> delete(@PathVariable String documentId) {
         documentService.delete(documentId);
         return ApiResponse.message("Document removed");
     }

@@ -1,11 +1,11 @@
 package com.sidbi.bds.catalog.repository;
 
 import com.sidbi.bds.catalog.domain.ListingModeration;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.List;
 
-public interface ListingModerationRepository extends JpaRepository<ListingModeration, Long> {
+public interface ListingModerationRepository extends MongoRepository<ListingModeration, String> {
 
-    List<ListingModeration> findByListingIdOrderByCreatedAtDesc(Long listingId);
+    List<ListingModeration> findByListingIdOrderByCreatedAtDesc(String listingId);
 }

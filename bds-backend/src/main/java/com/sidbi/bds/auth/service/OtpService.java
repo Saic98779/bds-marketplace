@@ -34,7 +34,7 @@ public class OtpService {
     }
 
     @Transactional
-    public IssuedOtp issue(String target, Enums.OtpPurpose purpose, Long userId, boolean withChallenge) {
+    public IssuedOtp issue(String target, Enums.OtpPurpose purpose, String userId, boolean withChallenge) {
         String targetHash = crypto.blindIndex(target);
         repository.findFirstByTargetHashAndPurposeAndConsumedFalseOrderByCreatedAtDesc(targetHash, purpose)
                 .ifPresent(existing -> {
@@ -44,7 +44,7 @@ public class OtpService {
                                 "Please wait " + (properties.getOtpResendSeconds() - age) + " seconds before requesting another OTP");
                     }
                 });
-        repository.invalidate(targetHash, purpose);
+        repository.deleteByTargetHashAndPurposeAndConsumedFalse(targetHash, purpose);
         String code = String.format("%06d", random.nextInt(1_000_000));
         OtpToken token = new OtpToken();
         token.setTargetHash(targetHash);
@@ -103,6 +103,6 @@ public class OtpService {
     @Scheduled(fixedDelay = 3_600_000, initialDelay = 300_000)
     @Transactional
     public void purge() {
-        repository.purgeExpired(LocalDateTime.now().minusDays(1));
+        repository.deleteByExpiresAtBefore(LocalDateTime.now().minusDays(1));
     }
 }

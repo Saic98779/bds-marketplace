@@ -22,8 +22,8 @@ public final class ListingDtos {
 
     public record ListingRequest(
             @NotBlank @Size(min = 5, max = 200) String title,
-            @NotNull Long categoryId,
-            Long subcategoryId,
+            @NotNull String categoryId,
+            String subcategoryId,
             @Size(max = 500) String shortDescription,
             @NotBlank @Size(min = 20, max = 4000) String description,
             @Size(max = 4000) String scopeOfWork,
@@ -43,23 +43,23 @@ public final class ListingDtos {
     ) {
     }
 
-    public record AdminListingRequest(@NotNull Long sellerId, @NotNull @Valid ListingRequest listing) {
+    public record AdminListingRequest(@NotNull String sellerId, @NotNull @Valid ListingRequest listing) {
     }
 
-    public record AttachmentResponse(Long id, String label, String originalName, String contentType, Long fileSize) {
+    public record AttachmentResponse(String id, String label, String originalName, String contentType, Long fileSize) {
     }
 
     public record ListingCard(
-            Long id,
+            String id,
             String referenceNo,
             String title,
             String shortDescription,
-            Long categoryId,
+            String categoryId,
             String categoryName,
             String categoryIcon,
-            Long subcategoryId,
+            String subcategoryId,
             String subcategoryName,
-            Long sellerId,
+            String sellerId,
             String sellerName,
             String sellerState,
             Double sellerRating,
@@ -99,7 +99,7 @@ public final class ListingDtos {
     }
 
     public record ModerationResponse(
-            Long id,
+            String id,
             CatalogEnums.ModerationAction action,
             CatalogEnums.ListingStatus fromStatus,
             CatalogEnums.ListingStatus toStatus,

@@ -1,16 +1,14 @@
 package com.sidbi.bds.catalog.repository;
 
 import com.sidbi.bds.catalog.domain.CatalogSeller;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.Collection;
 import java.util.List;
 
-public interface CatalogSellerRepository extends JpaRepository<CatalogSeller, Long> {
+public interface CatalogSellerRepository extends MongoRepository<CatalogSeller, String> {
 
-    List<CatalogSeller> findBySellerIdIn(Collection<Long> ids);
+    List<CatalogSeller> findBySellerIdIn(Collection<String> ids);
 
-    @Query("select count(s) from CatalogSeller s where s.active = true and exists (select 1 from ServiceListing l where l.sellerId = s.sellerId and l.status = com.sidbi.bds.catalog.domain.CatalogEnums.ListingStatus.APPROVED)")
-    long countActiveWithListings();
+    long countByActiveTrue();
 }

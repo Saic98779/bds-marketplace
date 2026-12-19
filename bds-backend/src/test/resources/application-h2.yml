@@ -1,9 +1,5 @@
-spring:
-  datasource:
-    url: jdbc:h2:mem:bds;MODE=Oracle;DB_CLOSE_DELAY=-1;DEFAULT_NULL_ORDERING=HIGH
-    username: sa
-    password: ""
-    driver-class-name: org.h2.Driver
-  jpa:
-    hibernate:
-      ddl-auto: create-drop
+# Test profile — uses same MongoDB as development (requires MongoDB running)
+# H2/JPA config removed after MongoDB migration
+bds:
+  storage:
+    root: ./target/test-data

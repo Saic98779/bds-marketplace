@@ -1,21 +1,20 @@
 package com.sidbi.bds.common.crypto;
 
-import jakarta.persistence.AttributeConverter;
-import jakarta.persistence.Converter;
+import org.springframework.data.convert.PropertyValueConverter;
+import org.springframework.data.convert.ValueConversionContext;
 
-@Converter
-public class EncryptedStringConverter implements AttributeConverter<String, String> {
+public class EncryptedStringConverter implements PropertyValueConverter<String, String, ValueConversionContext<?>> {
 
     @Override
-    public String convertToDatabaseColumn(String attribute) {
-        if (attribute == null || attribute.isEmpty()) {
-            return null;
-        }
-        return FieldCrypto.get().encrypt(attribute);
+    public String read(String value, ValueConversionContext<?> context) {
+        return FieldCrypto.get().decrypt(value);
     }
 
     @Override
-    public String convertToEntityAttribute(String dbData) {
-        return FieldCrypto.get().decrypt(dbData);
+    public String write(String value, ValueConversionContext<?> context) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        return FieldCrypto.get().encrypt(value);
     }
 }

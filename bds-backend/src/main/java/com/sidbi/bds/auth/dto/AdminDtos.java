@@ -20,7 +20,7 @@ public final class AdminDtos {
     }
 
     public record AdminUserRow(
-            Long id,
+            String id,
             String referenceNo,
             String fullName,
             String organisationName,
@@ -38,7 +38,7 @@ public final class AdminDtos {
     }
 
     public record AdminUserDetail(
-            Long id,
+            String id,
             String referenceNo,
             String fullName,
             String email,
@@ -78,7 +78,7 @@ public final class AdminDtos {
     ) {
     }
 
-    public record CreatedUserResponse(Long userId, String referenceNo, String temporaryPassword) {
+    public record CreatedUserResponse(String userId, String referenceNo, String temporaryPassword) {
     }
 
     public record DocumentVerifyRequest(boolean verified, @Size(max = 500) String remarks) {

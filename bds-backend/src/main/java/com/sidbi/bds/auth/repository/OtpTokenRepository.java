@@ -2,25 +2,17 @@ package com.sidbi.bds.auth.repository;
 
 import com.sidbi.bds.auth.domain.Enums;
 import com.sidbi.bds.auth.domain.OtpToken;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
-import java.time.LocalDateTime;
 import java.util.Optional;
 
-public interface OtpTokenRepository extends JpaRepository<OtpToken, Long> {
+public interface OtpTokenRepository extends MongoRepository<OtpToken, String> {
 
     Optional<OtpToken> findFirstByTargetHashAndPurposeAndConsumedFalseOrderByCreatedAtDesc(String targetHash, Enums.OtpPurpose purpose);
 
     Optional<OtpToken> findByChallengeHashAndConsumedFalse(String challengeHash);
 
-    @Modifying
-    @Query("update OtpToken o set o.consumed = true where o.targetHash = :target and o.purpose = :purpose and o.consumed = false")
-    void invalidate(@Param("target") String targetHash, @Param("purpose") Enums.OtpPurpose purpose);
+    void deleteByTargetHashAndPurposeAndConsumedFalse(String targetHash, Enums.OtpPurpose purpose);
 
-    @Modifying
-    @Query("delete from OtpToken o where o.expiresAt < :before")
-    void purgeExpired(@Param("before") LocalDateTime before);
+    void deleteByExpiresAtBefore(java.time.LocalDateTime dateTime);
 }

@@ -32,8 +32,7 @@ public class QuotationPdfService {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd MMM yyyy");
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a");
 
-    public byte[] render(Quotation q) {
-        Rfq rfq = q.getRfq();
+    public byte[] render(Quotation q, Rfq rfq) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Document document = new Document(PageSize.A4, 36, 36, 36, 36);
         PdfWriter.getInstance(document, out);

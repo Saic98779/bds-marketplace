@@ -24,15 +24,14 @@ import com.sidbi.bds.common.security.AuthUser;
 import com.sidbi.bds.common.security.CurrentUser;
 import com.sidbi.bds.common.security.Permission;
 import com.sidbi.bds.common.security.Role;
-import com.sidbi.bds.common.util.Search;
-import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.criteria.Root;
-import jakarta.persistence.criteria.Subquery;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -64,6 +64,7 @@ public class AdminUserService {
     private final AuthProperties properties;
     private final FieldCrypto crypto;
     private final UserMapper mapper;
+    private final MongoTemplate mongoTemplate;
 
     public record UserFilter(Role role, Enums.UserStatus status, String q, String state) {
     }
@@ -77,22 +78,28 @@ public class AdminUserService {
         } else if (filter.role() == Role.ADMIN) {
             CurrentUser.require(Permission.USER_ADMIN);
         }
-        Page<User> users = userRepository.findAll(spec(filter), PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt")));
-        List<Long> ids = users.getContent().stream().map(User::getId).toList();
-        Map<Long, SellerProfile> sellers = sellerProfileRepository.findByUserIdIn(ids).stream()
-                .collect(Collectors.toMap(p -> p.getUser().getId(), Function.identity()));
-        Map<Long, PurchaserProfile> buyers = purchaserProfileRepository.findByUserIdIn(ids).stream()
-                .collect(Collectors.toMap(p -> p.getUser().getId(), Function.identity()));
+        var pageable = PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        List<Criteria> parts = buildUserCriteria(filter);
+        Criteria criteria = parts.isEmpty() ? new Criteria() : new Criteria().andOperator(parts);
+        Query query = new Query(criteria);
+        long total = mongoTemplate.count(query, User.class);
+        List<User> content = mongoTemplate.find(query.with(pageable), User.class);
+        Page<User> users = new PageImpl<>(content, pageable, total);
+        List<String> ids = content.stream().map(User::getId).toList();
+        Map<String, SellerProfile> sellers = sellerProfileRepository.findByUserIdIn(ids).stream()
+                .collect(Collectors.toMap(SellerProfile::getUserId, Function.identity()));
+        Map<String, PurchaserProfile> buyers = purchaserProfileRepository.findByUserIdIn(ids).stream()
+                .collect(Collectors.toMap(PurchaserProfile::getUserId, Function.identity()));
         return PageResponse.of(users, u -> row(u, sellers.get(u.getId()), buyers.get(u.getId())));
     }
 
     @Transactional(readOnly = true)
-    public AdminDtos.AdminUserDetail detail(Long userId) {
+    public AdminDtos.AdminUserDetail detail(String userId) {
         notificationClient.audit("ADMIN_VIEWED_USER", "USER", userId, null);
         return buildDetail(userId);
     }
 
-    private AdminDtos.AdminUserDetail buildDetail(Long userId) {
+    private AdminDtos.AdminUserDetail buildDetail(String userId) {
         User user = user(userId);
         requireFor(user.getRole());
         SellerDtos.SellerProfileResponse seller = null;
@@ -115,7 +122,7 @@ public class AdminUserService {
     }
 
     @Transactional
-    public AdminDtos.AdminUserDetail approve(Long userId, AdminDtos.AdminActionRequest request) {
+    public AdminDtos.AdminUserDetail approve(String userId, AdminDtos.AdminActionRequest request) {
         User user = user(userId);
         requireFor(user.getRole());
         if (user.getStatus() != Enums.UserStatus.PENDING_VERIFICATION && user.getStatus() != Enums.UserStatus.INFO_REQUESTED) {
@@ -139,11 +146,13 @@ public class AdminUserService {
         user.setStatusRemarks(request.remarks());
         user.setStatusChangedAt(LocalDateTime.now());
         user.setPermissions(resolvePermissions(user.getRole(), request.permissions()));
+        userRepository.save(user);
         if (user.getRole() == Role.SELLER) {
             SellerProfile profile = sellerProfileRepository.findByUserId(userId).orElseThrow();
             profile.setVerifiedAt(LocalDateTime.now());
             profile.setVerifiedBy(admin.userId());
             profile.setReverificationDue(LocalDate.now().plusMonths(properties.getReverificationMonths()));
+            sellerProfileRepository.save(profile);
         }
         registrationService.record(userId, Enums.VerificationAction.APPROVE, previous, Enums.UserStatus.ACTIVE, request.remarks(), admin.userId(), admin.name());
         sellerSyncService.sync(user);
@@ -154,7 +163,7 @@ public class AdminUserService {
     }
 
     @Transactional
-    public AdminDtos.AdminUserDetail reject(Long userId, String remarks) {
+    public AdminDtos.AdminUserDetail reject(String userId, String remarks) {
         User user = user(userId);
         requireFor(user.getRole());
         if (user.getStatus() != Enums.UserStatus.PENDING_VERIFICATION && user.getStatus() != Enums.UserStatus.INFO_REQUESTED) {
@@ -162,7 +171,8 @@ public class AdminUserService {
         }
         transition(user, Enums.UserStatus.REJECTED, Enums.VerificationAction.REJECT, remarks);
         user.setPermissions(EnumSet.noneOf(Permission.class));
-        refreshTokenRepository.revokeAllForUser(userId);
+        userRepository.save(user);
+        refreshTokenRepository.deleteByUserId(userId);
         notificationClient.notify(userId, "ACCOUNT_REJECTED", "VERIFICATION", null,
                 Map.of("name", user.getFullName(), "reference", user.getReferenceNo(), "remarks", nz(remarks)));
         notificationClient.audit("USER_REJECTED", "USER", userId, remarks);
@@ -170,7 +180,7 @@ public class AdminUserService {
     }
 
     @Transactional
-    public AdminDtos.AdminUserDetail requestInfo(Long userId, String remarks) {
+    public AdminDtos.AdminUserDetail requestInfo(String userId, String remarks) {
         User user = user(userId);
         requireFor(user.getRole());
         if (user.getStatus() != Enums.UserStatus.PENDING_VERIFICATION) {
@@ -184,7 +194,7 @@ public class AdminUserService {
     }
 
     @Transactional
-    public AdminDtos.AdminUserDetail suspend(Long userId, String remarks) {
+    public AdminDtos.AdminUserDetail suspend(String userId, String remarks) {
         User user = user(userId);
         requireFor(user.getRole());
         if (user.getId().equals(CurrentUser.id())) {
@@ -194,7 +204,7 @@ public class AdminUserService {
             throw BusinessException.conflict("Only active accounts can be suspended");
         }
         transition(user, Enums.UserStatus.SUSPENDED, Enums.VerificationAction.SUSPEND, remarks);
-        refreshTokenRepository.revokeAllForUser(userId);
+        refreshTokenRepository.deleteByUserId(userId);
         sellerSyncService.sync(user);
         notificationClient.notify(userId, "ACCOUNT_SUSPENDED", "VERIFICATION", null,
                 Map.of("name", user.getFullName(), "reference", user.getReferenceNo(), "remarks", nz(remarks)));
@@ -203,7 +213,7 @@ public class AdminUserService {
     }
 
     @Transactional
-    public AdminDtos.AdminUserDetail activate(Long userId, String remarks) {
+    public AdminDtos.AdminUserDetail activate(String userId, String remarks) {
         User user = user(userId);
         requireFor(user.getRole());
         if (user.getStatus() != Enums.UserStatus.SUSPENDED && user.getStatus() != Enums.UserStatus.DEACTIVATED
@@ -213,6 +223,7 @@ public class AdminUserService {
         transition(user, Enums.UserStatus.ACTIVE, Enums.VerificationAction.REACTIVATE, remarks);
         if (user.getPermissions().isEmpty()) {
             user.setPermissions(EnumSet.copyOf(Permission.defaultsFor(user.getRole())));
+            userRepository.save(user);
         }
         if (user.getRole() == Role.SELLER) {
             sellerProfileRepository.findByUserId(userId).ifPresent(p -> {
@@ -221,6 +232,7 @@ public class AdminUserService {
                     p.setVerifiedBy(CurrentUser.id());
                 }
                 p.setReverificationDue(LocalDate.now().plusMonths(properties.getReverificationMonths()));
+                sellerProfileRepository.save(p);
             });
         }
         sellerSyncService.sync(user);
@@ -231,7 +243,7 @@ public class AdminUserService {
     }
 
     @Transactional
-    public AdminDtos.AdminUserDetail updatePermissions(Long userId, Set<Permission> permissions) {
+    public AdminDtos.AdminUserDetail updatePermissions(String userId, Set<Permission> permissions) {
         CurrentUser.require(Permission.USER_ADMIN);
         User user = user(userId);
         if (user.getId().equals(CurrentUser.id()) && !permissions.contains(Permission.USER_ADMIN)) {
@@ -240,6 +252,7 @@ public class AdminUserService {
         Set<Permission> filtered = EnumSet.noneOf(Permission.class);
         permissions.stream().filter(p -> p.getRole() == user.getRole()).forEach(filtered::add);
         user.setPermissions(filtered);
+        userRepository.save(user);
         AuthUser admin = CurrentUser.get();
         registrationService.record(userId, Enums.VerificationAction.PRIVILEGES_UPDATED, user.getStatus(), user.getStatus(),
                 filtered.stream().map(Enum::name).collect(Collectors.joining(", ")), admin.userId(), admin.name());
@@ -252,7 +265,7 @@ public class AdminUserService {
     }
 
     @Transactional
-    public AdminDtos.CreatedUserResponse resetPassword(Long userId) {
+    public AdminDtos.CreatedUserResponse resetPassword(String userId) {
         User user = user(userId);
         requireFor(user.getRole());
         String temporary = PasswordPolicy.generate();
@@ -260,7 +273,8 @@ public class AdminUserService {
         user.setMustChangePassword(true);
         user.setLockedUntil(null);
         user.setFailedAttempts(0);
-        refreshTokenRepository.revokeAllForUser(userId);
+        userRepository.save(user);
+        refreshTokenRepository.deleteByUserId(userId);
         notificationClient.email(user.getEmail(), "BDS Marketplace password reset",
                 "Your password has been reset by an administrator. Temporary password: " + temporary + ". Please change it after signing in.");
         notificationClient.audit("PASSWORD_RESET_BY_ADMIN", "USER", userId, null);
@@ -268,32 +282,34 @@ public class AdminUserService {
     }
 
     @Transactional
-    public void unlock(Long userId) {
+    public void unlock(String userId) {
         User user = user(userId);
         requireFor(user.getRole());
         user.setLockedUntil(null);
         user.setFailedAttempts(0);
+        userRepository.save(user);
         notificationClient.audit("USER_UNLOCKED", "USER", userId, null);
     }
 
     @Transactional
-    public void setFeatured(Long userId, boolean featured) {
+    public void setFeatured(String userId, boolean featured) {
         CurrentUser.require(Permission.SELLER_VERIFY);
         SellerProfile profile = sellerProfileRepository.findByUserId(userId)
                 .orElseThrow(() -> BusinessException.notFound("Seller not found"));
         profile.setFeatured(featured);
+        sellerProfileRepository.save(profile);
         notificationClient.audit(featured ? "SELLER_FEATURED" : "SELLER_UNFEATURED", "USER", userId, null);
     }
 
     @Transactional(readOnly = true)
-    public ResponseEntity<Resource> downloadDocument(Long userId, Long documentId) {
+    public ResponseEntity<Resource> downloadDocument(String userId, String documentId) {
         CurrentUser.require(Permission.SELLER_VERIFY);
         notificationClient.audit("SELLER_DOCUMENT_DOWNLOADED", "SELLER_DOCUMENT", documentId, "user " + userId);
         return documentService.download(userId, documentId);
     }
 
     @Transactional
-    public SellerDtos.DocumentResponse verifyDocument(Long userId, Long documentId, AdminDtos.DocumentVerifyRequest request) {
+    public SellerDtos.DocumentResponse verifyDocument(String userId, String documentId, AdminDtos.DocumentVerifyRequest request) {
         CurrentUser.require(Permission.SELLER_VERIFY);
         SellerDocument document = documentService.verify(userId, documentId, request.verified(), request.remarks(), CurrentUser.id());
         notificationClient.audit(request.verified() ? "DOCUMENT_VERIFIED" : "DOCUMENT_UNVERIFIED", "SELLER_DOCUMENT", documentId, request.remarks());
@@ -324,7 +340,51 @@ public class AdminUserService {
         user.setStatus(to);
         user.setStatusRemarks(remarks);
         user.setStatusChangedAt(LocalDateTime.now());
+        userRepository.save(user);
         registrationService.record(user.getId(), action, previous, to, remarks, admin.userId(), admin.name());
+    }
+
+    private List<Criteria> buildUserCriteria(UserFilter filter) {
+        List<Criteria> parts = new ArrayList<>();
+        if (filter.role() != null) {
+            parts.add(Criteria.where("role").is(filter.role()));
+        }
+        if (filter.status() != null) {
+            parts.add(Criteria.where("status").is(filter.status()));
+        }
+        if (filter.state() != null && !filter.state().isBlank()) {
+            List<String> sellerIds = mongoTemplate.find(
+                    new Query(Criteria.where("state").is(filter.state())), SellerProfile.class)
+                    .stream().map(SellerProfile::getUserId).toList();
+            List<String> buyerIds = mongoTemplate.find(
+                    new Query(Criteria.where("state").is(filter.state())), PurchaserProfile.class)
+                    .stream().map(PurchaserProfile::getUserId).toList();
+            List<String> stateUserIds = new ArrayList<>(sellerIds);
+            stateUserIds.addAll(buyerIds);
+            parts.add(Criteria.where("_id").in(stateUserIds));
+        }
+        if (filter.q() != null && !filter.q().isBlank()) {
+            String q = filter.q().trim();
+            String regex = ".*" + Pattern.quote(q) + ".*";
+            List<String> sellerOrgIds = mongoTemplate.find(
+                    new Query(Criteria.where("organisationName").regex(regex, "i")), SellerProfile.class)
+                    .stream().map(SellerProfile::getUserId).toList();
+            List<String> buyerOrgIds = mongoTemplate.find(
+                    new Query(Criteria.where("organisationName").regex(regex, "i")), PurchaserProfile.class)
+                    .stream().map(PurchaserProfile::getUserId).toList();
+            List<Criteria> textOr = new ArrayList<>();
+            textOr.add(Criteria.where("fullName").regex(regex, "i"));
+            textOr.add(Criteria.where("referenceNo").regex(regex, "i"));
+            textOr.add(Criteria.where("emailHash").is(crypto.blindIndex(q)));
+            textOr.add(Criteria.where("mobileHash").is(crypto.blindIndex(q)));
+            if (!sellerOrgIds.isEmpty() || !buyerOrgIds.isEmpty()) {
+                List<String> orgUserIds = new ArrayList<>(sellerOrgIds);
+                orgUserIds.addAll(buyerOrgIds);
+                textOr.add(Criteria.where("_id").in(orgUserIds));
+            }
+            parts.add(new Criteria().orOperator(textOr));
+        }
+        return parts;
     }
 
     private Set<Permission> resolvePermissions(Role role, Set<Permission> requested) {
@@ -344,48 +404,8 @@ public class AdminUserService {
         }
     }
 
-    private User user(Long userId) {
+    private User user(String userId) {
         return userRepository.findById(userId).orElseThrow(() -> BusinessException.notFound("User not found"));
-    }
-
-    private Specification<User> spec(UserFilter filter) {
-        return (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (filter.role() != null) {
-                predicates.add(cb.equal(root.get("role"), filter.role()));
-            }
-            if (filter.status() != null) {
-                predicates.add(cb.equal(root.get("status"), filter.status()));
-            }
-            if (filter.state() != null && !filter.state().isBlank()) {
-                Subquery<Long> sellerState = query.subquery(Long.class);
-                Root<SellerProfile> sp = sellerState.from(SellerProfile.class);
-                sellerState.select(sp.get("user").get("id")).where(cb.equal(sp.get("state"), filter.state()));
-                Subquery<Long> buyerState = query.subquery(Long.class);
-                Root<PurchaserProfile> bp = buyerState.from(PurchaserProfile.class);
-                buyerState.select(bp.get("user").get("id")).where(cb.equal(bp.get("state"), filter.state()));
-                predicates.add(cb.or(root.get("id").in(sellerState), root.get("id").in(buyerState)));
-            }
-            if (filter.q() != null && !filter.q().isBlank()) {
-                String q = filter.q().trim();
-                String like = Search.contains(q);
-                Subquery<Long> sellerOrg = query.subquery(Long.class);
-                Root<SellerProfile> sp = sellerOrg.from(SellerProfile.class);
-                sellerOrg.select(sp.get("user").get("id")).where(cb.like(cb.lower(sp.get("organisationName")), like, Search.ESCAPE));
-                Subquery<Long> buyerOrg = query.subquery(Long.class);
-                Root<PurchaserProfile> bp = buyerOrg.from(PurchaserProfile.class);
-                buyerOrg.select(bp.get("user").get("id")).where(cb.like(cb.lower(bp.get("organisationName")), like, Search.ESCAPE));
-                List<Predicate> any = new ArrayList<>();
-                any.add(cb.like(cb.lower(root.get("fullName")), like, Search.ESCAPE));
-                any.add(cb.like(cb.lower(root.get("referenceNo")), like, Search.ESCAPE));
-                any.add(root.get("id").in(sellerOrg));
-                any.add(root.get("id").in(buyerOrg));
-                any.add(cb.equal(root.get("emailHash"), crypto.blindIndex(q)));
-                any.add(cb.equal(root.get("mobileHash"), crypto.blindIndex(q)));
-                predicates.add(cb.or(any.toArray(Predicate[]::new)));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
     }
 
     private static String dashboardFor(Role role) {

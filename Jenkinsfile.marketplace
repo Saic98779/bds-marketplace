@@ -1,0 +1,112 @@
+// Builds and deploys bds-backend for marketplace.metaversedu.in.
+// Runs alongside the existing bds-backend job on the same server.
+// One-time prerequisites (see deploy/setup-marketplace.sh):
+//   sudo bash bds-backend/deploy/setup-marketplace.sh
+// That script writes /etc/marketplace/backend.container.env (readable by the jenkins group).
+
+def runContainer(String image) {
+    return """
+        docker rm -f ${env.CONTAINER_NAME} 2>/dev/null || true
+        docker run -d \\
+          --name ${env.CONTAINER_NAME} \\
+          --restart unless-stopped \\
+          --network ${env.DOCKER_NETWORK} \\
+          --env-file "\$ENV_FILE" \\
+          -e PORT=${env.APP_PORT} \\
+          -v ${env.DATA_VOLUME}:/app/data \\
+          -p 127.0.0.1:${env.HOST_PORT}:${env.APP_PORT} \\
+          --memory 1g \\
+          --log-opt max-size=10m --log-opt max-file=3 \\
+          ${image}
+    """
+}
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    triggers {
+        pollSCM('H/5 * * * *')
+    }
+
+    environment {
+        IMAGE_NAME     = 'marketplace-backend'
+        CONTAINER_NAME = 'marketplace-backend'
+        DOCKER_NETWORK = 'marketplace-net'
+        DATA_VOLUME    = 'marketplace-backend-data'
+        HOST_PORT      = '8092'
+        APP_PORT       = '8080'
+        HEALTH_URL     = 'http://localhost:8092/actuator/health'
+        ENV_FILE       = '/etc/marketplace/backend.container.env'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                script {
+                    env.GIT_SHORT = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${env.GIT_SHORT}"
+                }
+            }
+        }
+
+        stage('Build & Test Image') {
+            steps {
+                sh 'docker build -t ${IMAGE_NAME}:${IMAGE_TAG} -t ${IMAGE_NAME}:latest .'
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                sh '''
+                    [ -r "$ENV_FILE" ] || { echo "Cannot read $ENV_FILE; run bds-backend/deploy/setup-marketplace.sh first"; exit 1; }
+
+                    docker network inspect ${DOCKER_NETWORK} >/dev/null 2>&1 || docker network create ${DOCKER_NETWORK}
+
+                    PREVIOUS_IMAGE=$(docker inspect --format '{{.Config.Image}}' ${CONTAINER_NAME} 2>/dev/null || true)
+                    echo "${PREVIOUS_IMAGE}" > previous_image.txt
+                '''
+                sh runContainer("${env.IMAGE_NAME}:${env.IMAGE_TAG}")
+            }
+        }
+
+        stage('Health Check') {
+            steps {
+                sh '''
+                    for i in $(seq 1 30); do
+                      if curl -fs ${HEALTH_URL} | grep -q '"UP"'; then
+                        echo "Application is healthy"
+                        exit 0
+                      fi
+                      echo "Waiting for application... ($i/30)"
+                      sleep 5
+                    done
+                    echo "Health check failed. Last logs:"
+                    docker logs --tail 100 ${CONTAINER_NAME}
+                    exit 1
+                '''
+            }
+        }
+    }
+
+    post {
+        failure {
+            script {
+                def previous = fileExists('previous_image.txt') ? readFile('previous_image.txt').trim() : ''
+                if (previous && previous != "${env.IMAGE_NAME}:${env.IMAGE_TAG}") {
+                    echo "Rolling back to ${previous}"
+                    sh runContainer(previous)
+                }
+            }
+        }
+        always {
+            sh 'docker image prune -f || true'
+        }
+    }
+}

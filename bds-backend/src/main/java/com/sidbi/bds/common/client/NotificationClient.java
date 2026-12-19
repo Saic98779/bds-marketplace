@@ -42,7 +42,7 @@ public class NotificationClient {
         });
     }
 
-    public void notify(Long recipientId, String templateCode, String category, String linkUrl, Map<String, String> params) {
+    public void notify(String recipientId, String templateCode, String category, String linkUrl, Map<String, String> params) {
         if (recipientId != null) {
             notify(NotificationRequest.to(recipientId, templateCode, category, linkUrl, params));
         }

@@ -65,11 +65,11 @@ public class ActorGuard {
         return user;
     }
 
-    public UserSummary summary(Long userId) {
+    public UserSummary summary(String userId) {
         return identityClient.summary(userId);
     }
 
-    public Map<Long, UserSummary> summaries(Collection<Long> ids) {
+    public Map<String, UserSummary> summaries(Collection<String> ids) {
         try {
             return identityClient.summaries(ids);
         } catch (RuntimeException ex) {
@@ -78,7 +78,7 @@ public class ActorGuard {
     }
 
     private AuthUser onBehalfOf(Role role) {
-        Long userId = CurrentUser.subjectId();
+        String userId = CurrentUser.subjectId();
         UserSummary summary = identityClient.summary(userId);
         if (!role.name().equals(summary.role())) {
             throw BusinessException.badRequest("User " + userId + " is not a " + (role == Role.SELLER ? "service provider" : "purchaser"));

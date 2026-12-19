@@ -80,7 +80,7 @@ public class SellerAccountController {
     @Operation(summary = "Upload a verification document")
     public ApiResponse<SellerDtos.DocumentResponse> upload(@RequestParam("documentType") Enums.DocumentType documentType,
                                                            @RequestPart("file") MultipartFile file) {
-        Long userId = CurrentUser.subjectId();
+        String userId = CurrentUser.subjectId();
         if (CurrentUser.get().isAdmin()) {
             profileService.verification(userId);
         }
@@ -91,13 +91,13 @@ public class SellerAccountController {
 
     @GetMapping("/documents/{documentId}/download")
     @Operation(summary = "Download own document")
-    public ResponseEntity<Resource> download(@PathVariable Long documentId) {
+    public ResponseEntity<Resource> download(@PathVariable String documentId) {
         return documentService.download(CurrentUser.subjectId(), documentId);
     }
 
     @DeleteMapping("/documents/{documentId}")
     @Operation(summary = "Delete an unverified document")
-    public ApiResponse<Void> delete(@PathVariable Long documentId) {
+    public ApiResponse<Void> delete(@PathVariable String documentId) {
         documentService.delete(CurrentUser.subjectId(), documentId);
         notificationClient.audit("SELLER_DOCUMENT_DELETED", "SELLER_DOCUMENT", documentId, null);
         return ApiResponse.message("Document deleted");

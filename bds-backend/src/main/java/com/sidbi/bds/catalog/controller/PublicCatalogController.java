@@ -36,7 +36,7 @@ public class PublicCatalogController {
 
     @GetMapping("/categories/{categoryId}")
     @Operation(summary = "Get an active category")
-    public ApiResponse<CategoryDtos.CategoryResponse> category(@PathVariable Long categoryId) {
+    public ApiResponse<CategoryDtos.CategoryResponse> category(@PathVariable String categoryId) {
         return ApiResponse.ok(categoryService.publicCategory(categoryId));
     }
 
@@ -44,14 +44,14 @@ public class PublicCatalogController {
     @Operation(summary = "Search approved service listings")
     public ApiResponse<PageResponse<ListingDtos.ListingCard>> services(
             @RequestParam(required = false) String q,
-            @RequestParam(required = false) Long categoryId,
-            @RequestParam(required = false) Long subcategoryId,
+            @RequestParam(required = false) String categoryId,
+            @RequestParam(required = false) String subcategoryId,
             @RequestParam(required = false) String state,
             @RequestParam(required = false) CatalogEnums.DeliveryMode deliveryMode,
             @RequestParam(required = false) CatalogEnums.PricingModel pricingModel,
             @RequestParam(required = false) Integer minExperience,
             @RequestParam(required = false) BigDecimal maxFee,
-            @RequestParam(required = false) Long sellerId,
+            @RequestParam(required = false) String sellerId,
             @RequestParam(required = false) Boolean featured,
             @RequestParam(required = false) String industry,
             @RequestParam(required = false) String sort,
@@ -63,7 +63,7 @@ public class PublicCatalogController {
 
     @GetMapping("/services/{serviceId}")
     @Operation(summary = "Get service details")
-    public ApiResponse<ListingDtos.ListingDetail> service(@PathVariable Long serviceId) {
+    public ApiResponse<ListingDtos.ListingDetail> service(@PathVariable String serviceId) {
         return ApiResponse.ok(catalogService.detail(serviceId));
     }
 

@@ -8,6 +8,7 @@ import com.sidbi.bds.auth.dto.BuyerDtos;
 import com.sidbi.bds.auth.dto.SellerDtos;
 import com.sidbi.bds.auth.repository.PurchaserProfileRepository;
 import com.sidbi.bds.auth.repository.SellerProfileRepository;
+import com.sidbi.bds.auth.repository.UserRepository;
 import com.sidbi.bds.auth.repository.VerificationRecordRepository;
 import com.sidbi.bds.common.client.NotificationClient;
 import com.sidbi.bds.common.client.dto.NotificationRequest;
@@ -30,6 +31,7 @@ public class ProfileService {
 
     private final SellerProfileRepository sellerProfileRepository;
     private final PurchaserProfileRepository purchaserProfileRepository;
+    private final UserRepository userRepository;
     private final VerificationRecordRepository verificationRepository;
     private final SellerDocumentService documentService;
     private final RegistrationService registrationService;
@@ -39,14 +41,14 @@ public class ProfileService {
     private final UserMapper mapper;
 
     @Transactional(readOnly = true)
-    public SellerDtos.SellerProfileResponse sellerProfile(Long userId) {
+    public SellerDtos.SellerProfileResponse sellerProfile(String userId) {
         return mapper.seller(seller(userId), true);
     }
 
     @Transactional
-    public SellerDtos.SellerProfileResponse updateSeller(Long userId, SellerDtos.SellerProfileUpdateRequest request) {
+    public SellerDtos.SellerProfileResponse updateSeller(String userId, SellerDtos.SellerProfileUpdateRequest request) {
         SellerProfile profile = seller(userId);
-        User user = profile.getUser();
+        User user = userRepository.findById(userId).orElseThrow(() -> BusinessException.notFound("User not found"));
         String newPan = request.pan().trim().toUpperCase(Locale.ROOT);
         String newGstin = blankToNull(request.gstin());
         boolean criticalChange = !Objects.equals(profile.getOrganisationName(), request.organisationName().trim())
@@ -90,6 +92,8 @@ public class ProfileService {
             user.setStatus(Enums.UserStatus.PENDING_VERIFICATION);
             user.setStatusRemarks("Identity or legal details changed. Re-verification in progress.");
             user.setStatusChangedAt(LocalDateTime.now());
+            userRepository.save(user);
+            sellerProfileRepository.save(profile);
             registrationService.record(userId, Enums.VerificationAction.REVERIFICATION_TRIGGERED, previous,
                     Enums.UserStatus.PENDING_VERIFICATION, "Critical profile details updated by seller", userId, user.getFullName());
             sellerSyncService.sync(user);
@@ -97,21 +101,27 @@ public class ProfileService {
                     "VERIFICATION", "/admin/approvals/" + userId,
                     Map.of("organisation", profile.getOrganisationName(), "reference", user.getReferenceNo())));
         } else if (user.getStatus() == Enums.UserStatus.ACTIVE) {
+            userRepository.save(user);
+            sellerProfileRepository.save(profile);
             sellerSyncService.sync(user);
+        } else {
+            userRepository.save(user);
+            sellerProfileRepository.save(profile);
         }
         notificationClient.audit("SELLER_PROFILE_UPDATED", "USER", userId, criticalChange ? "critical" : "descriptive");
         return mapper.seller(profile, true);
     }
 
     @Transactional
-    public SellerDtos.VerificationStatusResponse resubmit(Long userId, String remarks) {
+    public SellerDtos.VerificationStatusResponse resubmit(String userId, String remarks) {
         SellerProfile profile = seller(userId);
-        User user = profile.getUser();
+        User user = userRepository.findById(userId).orElseThrow(() -> BusinessException.notFound("User not found"));
         if (user.getStatus() != Enums.UserStatus.INFO_REQUESTED) {
             throw BusinessException.conflict("Application can be resubmitted only when additional information is requested");
         }
         user.setStatus(Enums.UserStatus.PENDING_VERIFICATION);
         user.setStatusChangedAt(LocalDateTime.now());
+        userRepository.save(user);
         registrationService.record(userId, Enums.VerificationAction.SUBMITTED, Enums.UserStatus.INFO_REQUESTED,
                 Enums.UserStatus.PENDING_VERIFICATION, remarks == null ? "Additional information submitted" : remarks, userId, user.getFullName());
         notificationClient.notify(NotificationRequest.toAdmins(Permission.SELLER_VERIFY.name(), "NEW_SELLER_APPLICATION",
@@ -121,24 +131,25 @@ public class ProfileService {
     }
 
     @Transactional(readOnly = true)
-    public SellerDtos.VerificationStatusResponse verification(Long userId) {
+    public SellerDtos.VerificationStatusResponse verification(String userId) {
         SellerProfile profile = seller(userId);
+        User user = userRepository.findById(userId).orElseThrow(() -> BusinessException.notFound("User not found"));
         return new SellerDtos.VerificationStatusResponse(
-                profile.getUser().getStatus(),
-                profile.getUser().getStatusRemarks(),
+                user.getStatus(),
+                user.getStatusRemarks(),
                 mapper.checklist(profile, documentService.list(userId)),
                 verificationRepository.findByUserIdOrderByCreatedAtDesc(userId).stream().map(mapper::history).toList());
     }
 
     @Transactional(readOnly = true)
-    public BuyerDtos.BuyerProfileResponse buyerProfile(Long userId) {
+    public BuyerDtos.BuyerProfileResponse buyerProfile(String userId) {
         return mapper.buyer(buyer(userId), true);
     }
 
     @Transactional
-    public BuyerDtos.BuyerProfileResponse updateBuyer(Long userId, BuyerDtos.BuyerProfileUpdateRequest request) {
+    public BuyerDtos.BuyerProfileResponse updateBuyer(String userId, BuyerDtos.BuyerProfileUpdateRequest request) {
         PurchaserProfile profile = buyer(userId);
-        User user = profile.getUser();
+        User user = userRepository.findById(userId).orElseThrow(() -> BusinessException.notFound("User not found"));
         user.setFullName(request.fullName().trim());
         user.setDesignation(request.designation());
         profile.setOrganisationName(request.organisationName().trim());
@@ -157,16 +168,18 @@ public class ProfileService {
         profile.setDistrict(request.district());
         profile.setPincode(request.pincode());
         profile.setWebsite(request.website());
+        userRepository.save(user);
+        purchaserProfileRepository.save(profile);
         notificationClient.audit("BUYER_PROFILE_UPDATED", "USER", userId, null);
         return mapper.buyer(profile, true);
     }
 
-    SellerProfile seller(Long userId) {
+    SellerProfile seller(String userId) {
         return sellerProfileRepository.findByUserId(userId)
                 .orElseThrow(() -> BusinessException.notFound("Seller profile not found"));
     }
 
-    PurchaserProfile buyer(Long userId) {
+    PurchaserProfile buyer(String userId) {
         return purchaserProfileRepository.findByUserId(userId)
                 .orElseThrow(() -> BusinessException.notFound("Purchaser profile not found"));
     }

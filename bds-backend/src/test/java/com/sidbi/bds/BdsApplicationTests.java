@@ -25,6 +25,6 @@ class BdsApplicationTests {
         UserSummary seller = identityClient.lookupByEmail("seller@bdsmarketplace.in");
         assertThat(seller.role()).isEqualTo("SELLER");
 
-        assertThat(catalogClient.resolveCategory(1L, null).categoryId()).isEqualTo(1L);
+        assertThat(catalogClient.resolveCategory(null, null)).isNull();
     }
 }

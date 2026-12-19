@@ -46,14 +46,14 @@ public final class EngagementDtos {
     }
 
     public record WorkOrderResponse(
-            Long id,
+            String id,
             String workOrderNumber,
-            Long engagementId,
+            String engagementId,
             String engagementNumber,
             String engagementTitle,
-            Long sellerId,
+            String sellerId,
             String sellerName,
-            Long buyerId,
+            String buyerId,
             String buyerName,
             ProcEnums.WorkOrderStatus status,
             String requestRemarks,
@@ -75,7 +75,7 @@ public final class EngagementDtos {
     }
 
     public record UpdateResponse(
-            Long id,
+            String id,
             ProcEnums.UpdateType updateType,
             String message,
             Integer progressPercent,
@@ -88,16 +88,16 @@ public final class EngagementDtos {
     }
 
     public record EngagementSummary(
-            Long id,
+            String id,
             String engagementNumber,
             String title,
-            Long rfqId,
+            String rfqId,
             String rfqNumber,
-            Long quotationId,
+            String quotationId,
             String quotationNumber,
-            Long sellerId,
+            String sellerId,
             String sellerName,
-            Long buyerId,
+            String buyerId,
             String buyerName,
             BigDecimal quotedValue,
             BigDecimal contractValue,

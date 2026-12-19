@@ -9,7 +9,6 @@ import com.sidbi.bds.common.security.AuthUser;
 import com.sidbi.bds.common.security.CurrentUser;
 import com.sidbi.bds.common.security.Permission;
 import com.sidbi.bds.common.util.References;
-import com.sidbi.bds.common.util.Search;
 import com.sidbi.bds.procurement.domain.Engagement;
 import com.sidbi.bds.procurement.domain.EngagementUpdate;
 import com.sidbi.bds.procurement.domain.ProcEnums;
@@ -25,13 +24,17 @@ import com.sidbi.bds.procurement.dto.RfqDtos;
 import com.sidbi.bds.procurement.repository.EngagementRepository;
 import com.sidbi.bds.procurement.repository.EngagementUpdateRepository;
 import com.sidbi.bds.procurement.repository.QueryTicketRepository;
+import com.sidbi.bds.procurement.repository.QuotationRepository;
 import com.sidbi.bds.procurement.repository.ReviewRepository;
+import com.sidbi.bds.procurement.repository.RfqRepository;
 import com.sidbi.bds.procurement.repository.WorkOrderRepository;
-import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -44,6 +47,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -59,20 +63,25 @@ public class EngagementService {
     private final WorkOrderRepository workOrderRepository;
     private final ReviewRepository reviewRepository;
     private final QueryTicketRepository ticketRepository;
+    private final RfqRepository rfqRepository;
+    private final QuotationRepository quotationRepository;
     private final QueryService queryService;
     private final DocumentService documentService;
     private final NotificationClient notificationClient;
     private final ActorGuard guard;
     private final ProcMapper mapper;
+    private final MongoTemplate mongoTemplate;
 
-    public record EngagementFilter(EngagementStatus status, String q, Long sellerId, Long buyerId) {
+    public record EngagementFilter(EngagementStatus status, String q, String sellerId, String buyerId) {
     }
 
     Engagement createFromSelection(Quotation quotation, AuthUser buyer, QuotationDtos.AcceptRequest request) {
-        Rfq rfq = quotation.getRfq();
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
         Engagement engagement = new Engagement();
-        engagement.setRfq(rfq);
-        engagement.setQuotation(quotation);
+        engagement.setRfqId(rfq.getId());
+        engagement.setRfqNumber(rfq.getRfqNumber());
+        engagement.setQuotationId(quotation.getId());
+        engagement.setQuotationNumber(quotation.getQuotationNumber());
         engagement.setSellerId(quotation.getSellerId());
         engagement.setSellerName(quotation.getSellerName());
         engagement.setBuyerId(rfq.getBuyerId());
@@ -87,6 +96,7 @@ public class EngagementService {
         engagement.setSelectionRemarks(request.remarks());
         engagementRepository.save(engagement);
         engagement.setEngagementNumber(References.of("ENG", engagement.getId()));
+        engagementRepository.save(engagement);
         log(engagement, ProcEnums.UpdateType.STATUS_CHANGE, "Provider selected. " + request.remarks(), null, null, EngagementStatus.SELECTED, buyer);
         notificationClient.notify(NotificationRequest.to(List.of(engagement.getSellerId(), engagement.getBuyerId()), "ENGAGEMENT_CREATED",
                 "ENGAGEMENT", "/engagements/" + engagement.getId(), params(engagement)));
@@ -106,12 +116,36 @@ public class EngagementService {
             guard.admin(Permission.RFQ_MONITOR);
             filter = new EngagementFilter(status, q, null, null);
         }
-        Page<Engagement> result = engagementRepository.findAll(spec(filter), PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "updatedAt")));
+        var pageable = PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "updatedAt"));
+        List<Criteria> parts = new ArrayList<>();
+        if (filter.status() != null) {
+            parts.add(Criteria.where("status").is(filter.status()));
+        }
+        if (filter.sellerId() != null) {
+            parts.add(Criteria.where("sellerId").is(filter.sellerId()));
+        }
+        if (filter.buyerId() != null) {
+            parts.add(Criteria.where("buyerId").is(filter.buyerId()));
+        }
+        if (filter.q() != null && !filter.q().isBlank()) {
+            String regex = ".*" + Pattern.quote(filter.q().trim()) + ".*";
+            parts.add(new Criteria().orOperator(
+                    Criteria.where("title").regex(regex, "i"),
+                    Criteria.where("engagementNumber").regex(regex, "i"),
+                    Criteria.where("sellerName").regex(regex, "i"),
+                    Criteria.where("buyerName").regex(regex, "i")
+            ));
+        }
+        Criteria criteria = parts.isEmpty() ? new Criteria() : new Criteria().andOperator(parts);
+        Query query = new Query(criteria);
+        long total = mongoTemplate.count(query, Engagement.class);
+        List<Engagement> content = mongoTemplate.find(query.with(pageable), Engagement.class);
+        Page<Engagement> result = new PageImpl<>(content, pageable, total);
         return PageResponse.of(result, e -> mapper.engagement(e, latestWorkOrderStatus(e.getId())));
     }
 
     @Transactional(readOnly = true)
-    public EngagementDtos.EngagementDetail detail(Long id) {
+    public EngagementDtos.EngagementDetail detail(String id) {
         Engagement engagement = accessible(id);
         AuthUser user = CurrentUser.get();
         List<EngagementDtos.WorkOrderResponse> workOrders = workOrderRepository.findByEngagementIdOrderByCreatedAtDesc(id).stream()
@@ -120,8 +154,9 @@ public class EngagementService {
         List<QueryDtos.TicketSummary> queries = new ArrayList<>();
         ticketRepository.findByContextTypeAndContextIdOrderByCreatedAtDesc(ProcEnums.ContextType.ENGAGEMENT, id)
                 .forEach(t -> queries.add(mapper.ticket(t, user.userId(), user.role().name())));
-        Quotation quotation = engagement.getQuotation();
-        QuotationDtos.QuotationResponse quotationView = mapper.quotation(quotation, null,
+        Quotation quotation = quotationRepository.findById(engagement.getQuotationId())
+                .orElseThrow(() -> BusinessException.notFound("Quotation not found"));
+        QuotationDtos.QuotationResponse quotationView = mapper.quotation(quotation, null, null,
                 documentService.list(ProcEnums.OwnerType.QUOTATION, quotation.getId()), false, engagement.getId());
         return new EngagementDtos.EngagementDetail(
                 mapper.engagement(engagement, workOrders.isEmpty() ? null : workOrders.getFirst().status()),
@@ -141,7 +176,7 @@ public class EngagementService {
     }
 
     @Transactional
-    public EngagementDtos.WorkOrderResponse requestWorkOrder(Long engagementId, String remarks) {
+    public EngagementDtos.WorkOrderResponse requestWorkOrder(String engagementId, String remarks) {
         AuthUser seller = guard.seller(Permission.ENGAGEMENT_MANAGE);
         Engagement engagement = ownedBySeller(engagementId);
         if (engagement.getStatus() != EngagementStatus.SELECTED) {
@@ -151,14 +186,19 @@ public class EngagementService {
             throw BusinessException.conflict("A work order request is already in progress for this engagement");
         }
         WorkOrder workOrder = new WorkOrder();
-        workOrder.setEngagement(engagement);
+        workOrder.setEngagementId(engagement.getId());
+        workOrder.setEngagementNumber(engagement.getEngagementNumber());
+        workOrder.setEngagementTitle(engagement.getTitle());
         workOrder.setSellerId(engagement.getSellerId());
+        workOrder.setSellerName(engagement.getSellerName());
         workOrder.setBuyerId(engagement.getBuyerId());
+        workOrder.setBuyerName(engagement.getBuyerName());
         workOrder.setStatus(WorkOrderStatus.REQUESTED);
         workOrder.setRequestRemarks(remarks);
         workOrder.setRequestedAt(LocalDateTime.now());
         workOrderRepository.save(workOrder);
         workOrder.setWorkOrderNumber(References.of("WO", workOrder.getId()));
+        workOrderRepository.save(workOrder);
         log(engagement, ProcEnums.UpdateType.NOTE, "Work order requested by provider" + (remarks == null || remarks.isBlank() ? "" : ": " + remarks),
                 null, null, null, seller);
         notificationClient.notify(engagement.getBuyerId(), "WORK_ORDER_REQUESTED", "WORK_ORDER", "/buyer/engagements/" + engagementId,
@@ -168,19 +208,21 @@ public class EngagementService {
     }
 
     @Transactional
-    public EngagementDtos.WorkOrderResponse issueWorkOrder(Long workOrderId, EngagementDtos.IssueWorkOrderRequest request, MultipartFile file) {
+    public EngagementDtos.WorkOrderResponse issueWorkOrder(String workOrderId, EngagementDtos.IssueWorkOrderRequest request, MultipartFile file) {
         AuthUser buyer = guard.buyer(null);
-        WorkOrder workOrder = workOrderRepository.findWithEngagementById(workOrderId)
+        WorkOrder workOrder = workOrderRepository.findById(workOrderId)
                 .filter(w -> CurrentUser.owns(w.getBuyerId()))
                 .orElseThrow(() -> BusinessException.notFound("Work order not found"));
         if (workOrder.getStatus() != WorkOrderStatus.REQUESTED) {
             throw BusinessException.conflict("Work order has already been processed");
         }
-        return issue(workOrder, request, file, buyer);
+        Engagement engagement = engagementRepository.findById(workOrder.getEngagementId())
+                .orElseThrow(() -> BusinessException.notFound("Engagement not found"));
+        return issue(workOrder, engagement, request, file, buyer);
     }
 
     @Transactional
-    public EngagementDtos.WorkOrderResponse issueDirect(Long engagementId, EngagementDtos.IssueWorkOrderRequest request, MultipartFile file) {
+    public EngagementDtos.WorkOrderResponse issueDirect(String engagementId, EngagementDtos.IssueWorkOrderRequest request, MultipartFile file) {
         AuthUser buyer = guard.buyer(null);
         Engagement engagement = ownedByBuyer(engagementId);
         if (engagement.getStatus() != EngagementStatus.SELECTED) {
@@ -189,25 +231,30 @@ public class EngagementService {
         WorkOrder existing = workOrderRepository.findByEngagementIdOrderByCreatedAtDesc(engagementId).stream()
                 .filter(w -> w.getStatus() == WorkOrderStatus.REQUESTED).findFirst().orElse(null);
         if (existing != null) {
-            return issue(existing, request, file, buyer);
+            return issue(existing, engagement, request, file, buyer);
         }
         if (workOrderRepository.existsByEngagementIdAndStatusIn(engagementId, EnumSet.of(WorkOrderStatus.ISSUED, WorkOrderStatus.ACKNOWLEDGED))) {
             throw BusinessException.conflict("A work order has already been issued for this engagement");
         }
         WorkOrder workOrder = new WorkOrder();
-        workOrder.setEngagement(engagement);
+        workOrder.setEngagementId(engagement.getId());
+        workOrder.setEngagementNumber(engagement.getEngagementNumber());
+        workOrder.setEngagementTitle(engagement.getTitle());
         workOrder.setSellerId(engagement.getSellerId());
+        workOrder.setSellerName(engagement.getSellerName());
         workOrder.setBuyerId(engagement.getBuyerId());
+        workOrder.setBuyerName(engagement.getBuyerName());
         workOrder.setStatus(WorkOrderStatus.REQUESTED);
         workOrderRepository.save(workOrder);
         workOrder.setWorkOrderNumber(References.of("WO", workOrder.getId()));
-        return issue(workOrder, request, file, buyer);
+        workOrderRepository.save(workOrder);
+        return issue(workOrder, engagement, request, file, buyer);
     }
 
     @Transactional
-    public EngagementDtos.WorkOrderResponse declineWorkOrder(Long workOrderId, String reason) {
+    public EngagementDtos.WorkOrderResponse declineWorkOrder(String workOrderId, String reason) {
         AuthUser buyer = guard.buyer(null);
-        WorkOrder workOrder = workOrderRepository.findWithEngagementById(workOrderId)
+        WorkOrder workOrder = workOrderRepository.findById(workOrderId)
                 .filter(w -> CurrentUser.owns(w.getBuyerId()))
                 .orElseThrow(() -> BusinessException.notFound("Work order not found"));
         if (workOrder.getStatus() != WorkOrderStatus.REQUESTED) {
@@ -215,17 +262,20 @@ public class EngagementService {
         }
         workOrder.setStatus(WorkOrderStatus.DECLINED);
         workOrder.setDeclinedReason(reason);
-        log(workOrder.getEngagement(), ProcEnums.UpdateType.NOTE, "Work order request declined: " + reason, null, null, null, buyer);
-        notificationClient.notify(workOrder.getSellerId(), "WORK_ORDER_DECLINED", "WORK_ORDER", "/seller/engagements/" + workOrder.getEngagement().getId(),
-                with(with(params(workOrder.getEngagement()), "workOrder", workOrder.getWorkOrderNumber()), "remarks", reason));
+        workOrderRepository.save(workOrder);
+        Engagement engagement = engagementRepository.findById(workOrder.getEngagementId())
+                .orElseThrow(() -> BusinessException.notFound("Engagement not found"));
+        log(engagement, ProcEnums.UpdateType.NOTE, "Work order request declined: " + reason, null, null, null, buyer);
+        notificationClient.notify(workOrder.getSellerId(), "WORK_ORDER_DECLINED", "WORK_ORDER", "/seller/engagements/" + workOrder.getEngagementId(),
+                with(with(params(engagement), "workOrder", workOrder.getWorkOrderNumber()), "remarks", reason));
         notificationClient.audit("WORK_ORDER_DECLINED", "WORK_ORDER", workOrderId, reason);
         return mapper.workOrder(workOrder, documentService.list(ProcEnums.OwnerType.WORK_ORDER, workOrderId));
     }
 
     @Transactional
-    public EngagementDtos.WorkOrderResponse acknowledgeWorkOrder(Long workOrderId) {
+    public EngagementDtos.WorkOrderResponse acknowledgeWorkOrder(String workOrderId) {
         AuthUser seller = guard.seller(Permission.ENGAGEMENT_MANAGE);
-        WorkOrder workOrder = workOrderRepository.findWithEngagementById(workOrderId)
+        WorkOrder workOrder = workOrderRepository.findById(workOrderId)
                 .filter(w -> CurrentUser.owns(w.getSellerId()))
                 .orElseThrow(() -> BusinessException.notFound("Work order not found"));
         if (workOrder.getStatus() != WorkOrderStatus.ISSUED) {
@@ -233,9 +283,12 @@ public class EngagementService {
         }
         workOrder.setStatus(WorkOrderStatus.ACKNOWLEDGED);
         workOrder.setAcknowledgedAt(LocalDateTime.now());
-        log(workOrder.getEngagement(), ProcEnums.UpdateType.NOTE, "Work order " + workOrder.getWorkOrderNumber() + " acknowledged", null, null, null, seller);
-        notificationClient.notify(workOrder.getBuyerId(), "WORK_ORDER_ACKNOWLEDGED", "WORK_ORDER", "/buyer/engagements/" + workOrder.getEngagement().getId(),
-                with(params(workOrder.getEngagement()), "workOrder", workOrder.getWorkOrderNumber()));
+        workOrderRepository.save(workOrder);
+        Engagement engagement = engagementRepository.findById(workOrder.getEngagementId())
+                .orElseThrow(() -> BusinessException.notFound("Engagement not found"));
+        log(engagement, ProcEnums.UpdateType.NOTE, "Work order " + workOrder.getWorkOrderNumber() + " acknowledged", null, null, null, seller);
+        notificationClient.notify(workOrder.getBuyerId(), "WORK_ORDER_ACKNOWLEDGED", "WORK_ORDER", "/buyer/engagements/" + workOrder.getEngagementId(),
+                with(params(engagement), "workOrder", workOrder.getWorkOrderNumber()));
         notificationClient.audit("WORK_ORDER_ACKNOWLEDGED", "WORK_ORDER", workOrderId, null);
         return mapper.workOrder(workOrder, documentService.list(ProcEnums.OwnerType.WORK_ORDER, workOrderId));
     }
@@ -243,27 +296,28 @@ public class EngagementService {
     @Transactional(readOnly = true)
     public PageResponse<EngagementDtos.WorkOrderResponse> workOrders(WorkOrderStatus status, int page, int size) {
         AuthUser user = CurrentUser.get();
-        Specification<WorkOrder> spec = (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (user.isSeller()) {
-                predicates.add(cb.equal(root.get("sellerId"), user.userId()));
-            } else if (user.isBuyer()) {
-                predicates.add(cb.equal(root.get("buyerId"), user.userId()));
-            }
-            if (status != null) {
-                predicates.add(cb.equal(root.get("status"), status));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
-        if (user.isAdmin()) {
+        List<Criteria> parts = new ArrayList<>();
+        if (user.isSeller()) {
+            parts.add(Criteria.where("sellerId").is(user.userId()));
+        } else if (user.isBuyer()) {
+            parts.add(Criteria.where("buyerId").is(user.userId()));
+        } else {
             guard.admin(Permission.RFQ_MONITOR);
         }
-        Page<WorkOrder> result = workOrderRepository.findAll(spec, PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "updatedAt")));
+        if (status != null) {
+            parts.add(Criteria.where("status").is(status));
+        }
+        var pageable = PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "updatedAt"));
+        Criteria criteria = parts.isEmpty() ? new Criteria() : new Criteria().andOperator(parts);
+        Query query = new Query(criteria);
+        long total = mongoTemplate.count(query, WorkOrder.class);
+        List<WorkOrder> content = mongoTemplate.find(query.with(pageable), WorkOrder.class);
+        Page<WorkOrder> result = new PageImpl<>(content, pageable, total);
         return PageResponse.of(result, w -> mapper.workOrder(w, documentService.list(ProcEnums.OwnerType.WORK_ORDER, w.getId())));
     }
 
     @Transactional
-    public EngagementDtos.EngagementDetail start(Long id) {
+    public EngagementDtos.EngagementDetail start(String id) {
         AuthUser seller = guard.seller(Permission.ENGAGEMENT_MANAGE);
         Engagement engagement = ownedBySeller(id);
         if (engagement.getStatus() != EngagementStatus.ENGAGEMENT_INITIATED) {
@@ -275,7 +329,7 @@ public class EngagementService {
     }
 
     @Transactional
-    public EngagementDtos.EngagementDetail progress(Long id, EngagementDtos.ProgressRequest request) {
+    public EngagementDtos.EngagementDetail progress(String id, EngagementDtos.ProgressRequest request) {
         AuthUser seller = guard.seller(Permission.ENGAGEMENT_MANAGE);
         Engagement engagement = ownedBySeller(id);
         if (engagement.getStatus() != EngagementStatus.IN_PROGRESS) {
@@ -286,6 +340,7 @@ public class EngagementService {
                 throw BusinessException.badRequest("Progress cannot move backwards");
             }
             engagement.setProgressPercent(Math.min(request.progressPercent(), 95));
+            engagementRepository.save(engagement);
         }
         log(engagement, ProcEnums.UpdateType.PROGRESS, request.message(), engagement.getProgressPercent(), null, null, seller);
         notificationClient.notify(engagement.getBuyerId(), "ENGAGEMENT_PROGRESS", "ENGAGEMENT", "/buyer/engagements/" + id,
@@ -294,7 +349,7 @@ public class EngagementService {
     }
 
     @Transactional
-    public EngagementDtos.EngagementDetail deliver(Long id, EngagementDtos.DeliveryRequest request) {
+    public EngagementDtos.EngagementDetail deliver(String id, EngagementDtos.DeliveryRequest request) {
         AuthUser seller = guard.seller(Permission.ENGAGEMENT_MANAGE);
         Engagement engagement = ownedBySeller(id);
         if (engagement.getStatus() != EngagementStatus.IN_PROGRESS) {
@@ -310,7 +365,7 @@ public class EngagementService {
     }
 
     @Transactional
-    public EngagementDtos.EngagementDetail confirmDelivery(Long id, EngagementDtos.ConfirmDeliveryRequest request) {
+    public EngagementDtos.EngagementDetail confirmDelivery(String id, EngagementDtos.ConfirmDeliveryRequest request) {
         AuthUser buyer = guard.buyer(null);
         Engagement engagement = ownedByBuyer(id);
         if (engagement.getStatus() != EngagementStatus.DELIVERED) {
@@ -322,10 +377,11 @@ public class EngagementService {
             engagement.setCompletedAt(LocalDateTime.now());
             transition(engagement, EngagementStatus.COMPLETED, "Delivery confirmed by purchaser"
                     + (request.remarks() == null || request.remarks().isBlank() ? "" : ": " + request.remarks()), buyer);
-            Rfq rfq = engagement.getRfq();
+            Rfq rfq = rfqRepository.findById(engagement.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
             if (rfq.getStatus() == ProcEnums.RfqStatus.PROVIDER_SELECTED) {
                 rfq.setStatus(ProcEnums.RfqStatus.CLOSED);
                 rfq.setClosedAt(LocalDateTime.now());
+                rfqRepository.save(rfq);
             }
             notificationClient.notify(engagement.getSellerId(), "DELIVERY_CONFIRMED", "ENGAGEMENT", "/seller/engagements/" + id, params(engagement));
             notificationClient.notify(engagement.getBuyerId(), "FEEDBACK_REQUESTED", "FEEDBACK", "/buyer/engagements/" + id + "/feedback", params(engagement));
@@ -335,7 +391,7 @@ public class EngagementService {
             }
             engagement.setProgressPercent(90);
             transition(engagement, EngagementStatus.IN_PROGRESS, "Delivery not accepted by purchaser: " + request.remarks(), buyer);
-            queryService.openContextTicket(ProcEnums.ContextType.ENGAGEMENT, id, engagement.getEngagementNumber(), engagement.getRfq().getId(), id,
+            queryService.openContextTicket(ProcEnums.ContextType.ENGAGEMENT, id, engagement.getEngagementNumber(), engagement.getRfqId(), id,
                     engagement.getSellerId(), engagement.getSellerName(), engagement.getBuyerId(), engagement.getBuyerName(), buyer,
                     "Delivery not accepted - " + engagement.getEngagementNumber(), request.remarks(), ProcEnums.Priority.HIGH);
             notificationClient.notify(engagement.getSellerId(), "DELIVERY_DISPUTED", "ENGAGEMENT", "/seller/engagements/" + id,
@@ -346,7 +402,7 @@ public class EngagementService {
     }
 
     @Transactional
-    public EngagementDtos.EngagementDetail dispute(Long id, String reason) {
+    public EngagementDtos.EngagementDetail dispute(String id, String reason) {
         AuthUser user = CurrentUser.get();
         Engagement engagement = accessible(id);
         if (!EngagementStatus.ACTIVE.contains(engagement.getStatus()) || engagement.getStatus() == EngagementStatus.DISPUTED) {
@@ -354,7 +410,7 @@ public class EngagementService {
         }
         transition(engagement, EngagementStatus.DISPUTED, "Dispute raised: " + reason, user);
         QueryDtos.TicketDetail ticket = queryService.openContextTicket(ProcEnums.ContextType.ENGAGEMENT, id, engagement.getEngagementNumber(),
-                engagement.getRfq().getId(), id, engagement.getSellerId(), engagement.getSellerName(), engagement.getBuyerId(),
+                engagement.getRfqId(), id, engagement.getSellerId(), engagement.getSellerName(), engagement.getBuyerId(),
                 engagement.getBuyerName(), user, "Dispute - " + engagement.getEngagementNumber(), reason, ProcEnums.Priority.HIGH);
         queryService.escalateInternal(ticket.summary().id(), "Engagement dispute raised", user);
         notificationClient.notify(NotificationRequest.to(otherParties(engagement, user), "ENGAGEMENT_DISPUTED", "ENGAGEMENT", "/engagements/" + id,
@@ -364,7 +420,7 @@ public class EngagementService {
     }
 
     @Transactional
-    public EngagementDtos.EngagementDetail resume(Long id, String remarks) {
+    public EngagementDtos.EngagementDetail resume(String id, String remarks) {
         AuthUser user = CurrentUser.get();
         Engagement engagement = accessible(id);
         if (engagement.getStatus() != EngagementStatus.DISPUTED) {
@@ -377,7 +433,7 @@ public class EngagementService {
     }
 
     @Transactional
-    public EngagementDtos.EngagementDetail cancel(Long id, String reason) {
+    public EngagementDtos.EngagementDetail cancel(String id, String reason) {
         AuthUser user = CurrentUser.get();
         Engagement engagement = accessible(id);
         if (user.isSeller() || engagement.getStatus() == EngagementStatus.COMPLETED || engagement.getStatus() == EngagementStatus.CANCELLED) {
@@ -392,7 +448,7 @@ public class EngagementService {
     }
 
     @Transactional
-    public RfqDtos.DocumentResponse addDocument(Long id, String category, MultipartFile file) {
+    public RfqDtos.DocumentResponse addDocument(String id, String category, MultipartFile file) {
         AuthUser user = CurrentUser.get();
         Engagement engagement = accessible(id);
         RfqDtos.DocumentResponse response = documentService.upload(ProcEnums.OwnerType.ENGAGEMENT, id, category, file);
@@ -402,11 +458,11 @@ public class EngagementService {
         return response;
     }
 
-    private EngagementDtos.WorkOrderResponse issue(WorkOrder workOrder, EngagementDtos.IssueWorkOrderRequest request, MultipartFile file, AuthUser buyer) {
+    private EngagementDtos.WorkOrderResponse issue(WorkOrder workOrder, Engagement engagement,
+            EngagementDtos.IssueWorkOrderRequest request, MultipartFile file, AuthUser buyer) {
         if (request.endDate() != null && request.endDate().isBefore(request.startDate())) {
             throw BusinessException.badRequest("End date cannot be before start date");
         }
-        Engagement engagement = workOrder.getEngagement();
         workOrder.setStatus(WorkOrderStatus.ISSUED);
         workOrder.setPoReference(request.poReference());
         workOrder.setWorkOrderDate(request.workOrderDate() != null ? request.workOrderDate() : LocalDate.now());
@@ -420,6 +476,7 @@ public class EngagementService {
         if (file != null && !file.isEmpty()) {
             documentService.upload(ProcEnums.OwnerType.WORK_ORDER, workOrder.getId(), "WORK_ORDER", file);
         }
+        workOrderRepository.save(workOrder);
         engagement.setContractValue(workOrder.getAgreedValue());
         engagement.setStartDate(request.startDate());
         if (request.endDate() != null) {
@@ -436,6 +493,7 @@ public class EngagementService {
     private void transition(Engagement engagement, EngagementStatus to, String message, AuthUser actor) {
         EngagementStatus from = engagement.getStatus();
         engagement.setStatus(to);
+        engagementRepository.save(engagement);
         log(engagement, ProcEnums.UpdateType.STATUS_CHANGE, message, engagement.getProgressPercent(), from, to, actor);
         notificationClient.audit("ENGAGEMENT_" + to.name(), "ENGAGEMENT", engagement.getId(), message);
     }
@@ -455,16 +513,16 @@ public class EngagementService {
         updateRepository.save(update);
     }
 
-    private WorkOrderStatus latestWorkOrderStatus(Long engagementId) {
+    private WorkOrderStatus latestWorkOrderStatus(String engagementId) {
         List<WorkOrder> list = workOrderRepository.findByEngagementIdOrderByCreatedAtDesc(engagementId);
         return list.isEmpty() ? null : list.getFirst().getStatus();
     }
 
-    Engagement engagement(Long id) {
-        return engagementRepository.findWithDetailsById(id).orElseThrow(() -> BusinessException.notFound("Engagement not found"));
+    Engagement engagement(String id) {
+        return engagementRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Engagement not found"));
     }
 
-    Engagement accessible(Long id) {
+    Engagement accessible(String id) {
         Engagement engagement = engagement(id);
         AuthUser user = CurrentUser.get();
         if (user.isAdmin()) {
@@ -477,7 +535,7 @@ public class EngagementService {
         return engagement;
     }
 
-    private Engagement ownedBySeller(Long id) {
+    private Engagement ownedBySeller(String id) {
         Engagement engagement = engagement(id);
         if (!CurrentUser.owns(engagement.getSellerId())) {
             throw BusinessException.notFound("Engagement not found");
@@ -485,7 +543,7 @@ public class EngagementService {
         return engagement;
     }
 
-    Engagement ownedByBuyer(Long id) {
+    Engagement ownedByBuyer(String id) {
         Engagement engagement = engagement(id);
         if (!CurrentUser.owns(engagement.getBuyerId())) {
             throw BusinessException.notFound("Engagement not found");
@@ -494,7 +552,7 @@ public class EngagementService {
     }
 
     /** Parties to notify about an action: the counterparty, or both parties when an administrator acted. */
-    private static List<Long> otherParties(Engagement engagement, AuthUser user) {
+    private static List<String> otherParties(Engagement engagement, AuthUser user) {
         if (user.userId().equals(engagement.getSellerId())) {
             return List.of(engagement.getBuyerId());
         }
@@ -513,29 +571,6 @@ public class EngagementService {
         Map<String, String> copy = new HashMap<>(base);
         copy.put(key, nz(value));
         return copy;
-    }
-
-    private static Specification<Engagement> spec(EngagementFilter filter) {
-        return (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (filter.status() != null) {
-                predicates.add(cb.equal(root.get("status"), filter.status()));
-            }
-            if (filter.sellerId() != null) {
-                predicates.add(cb.equal(root.get("sellerId"), filter.sellerId()));
-            }
-            if (filter.buyerId() != null) {
-                predicates.add(cb.equal(root.get("buyerId"), filter.buyerId()));
-            }
-            if (filter.q() != null && !filter.q().isBlank()) {
-                String like = Search.contains(filter.q());
-                predicates.add(cb.or(cb.like(cb.lower(root.get("title")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("engagementNumber")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("sellerName")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("buyerName")), like, Search.ESCAPE)));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
     }
 
     private static String nz(String value) {

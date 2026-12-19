@@ -165,13 +165,14 @@ public class RegistrationService {
         user.setCreatedByAdmin(admin.userId());
         userRepository.save(user);
         user.setReferenceNo(References.of("ADM", user.getId()));
+        userRepository.save(user);
         record(user.getId(), Enums.VerificationAction.CREATED_BY_ADMIN, null, Enums.UserStatus.ACTIVE, "Administrator account created", admin.userId(), admin.name());
         notifyCreated(user, temporary);
         notificationClient.audit("ADMIN_CREATED", "USER", user.getId(), String.join(",", permissions.stream().map(Enum::name).toList()));
         return new AdminDtos.CreatedUserResponse(user.getId(), user.getReferenceNo(), temporary);
     }
 
-    User createSeller(SellerDtos.SellerRegistrationRequest request, String password, Long adminId) {
+    User createSeller(SellerDtos.SellerRegistrationRequest request, String password, String adminId) {
         ensureUnique(request.email(), request.mobile());
         String panHash = crypto.blindIndex(request.pan());
         if (sellerProfileRepository.existsByPanHash(panHash)) {
@@ -183,9 +184,10 @@ public class RegistrationService {
         user.setEmailVerified(adminId == null && properties.isRegistrationOtpRequired());
         userRepository.save(user);
         user.setReferenceNo(References.of("SLR", user.getId()));
+        userRepository.save(user);
 
         SellerProfile profile = new SellerProfile();
-        profile.setUser(user);
+        profile.setUserId(user.getId());
         profile.setOrganisationName(request.organisationName().trim());
         profile.setConstitution(request.constitution());
         profile.setPan(upper(request.pan()));
@@ -213,7 +215,7 @@ public class RegistrationService {
         return user;
     }
 
-    User createBuyer(BuyerDtos.BuyerRegistrationRequest request, String password, Long adminId, boolean active) {
+    User createBuyer(BuyerDtos.BuyerRegistrationRequest request, String password, String adminId, boolean active) {
         ensureUnique(request.email(), request.mobile());
         User user = baseUser(request.fullName(), request.email(), request.mobile(), password, Role.BUYER);
         user.setStatus(active ? Enums.UserStatus.ACTIVE : Enums.UserStatus.PENDING_VERIFICATION);
@@ -226,9 +228,10 @@ public class RegistrationService {
         }
         userRepository.save(user);
         user.setReferenceNo(References.of("PUR", user.getId()));
+        userRepository.save(user);
 
         PurchaserProfile profile = new PurchaserProfile();
-        profile.setUser(user);
+        profile.setUserId(user.getId());
         profile.setOrganisationName(request.organisationName().trim());
         profile.setConstitution(request.constitution());
         profile.setPurchaserType(request.purchaserType());
@@ -300,8 +303,8 @@ public class RegistrationService {
                 Map.of("name", user.getFullName(), "reference", user.getReferenceNo()));
     }
 
-    void record(Long userId, Enums.VerificationAction action, Enums.UserStatus from, Enums.UserStatus to,
-                String remarks, Long actorId, String actorName) {
+    void record(String userId, Enums.VerificationAction action, Enums.UserStatus from, Enums.UserStatus to,
+                String remarks, String actorId, String actorName) {
         VerificationRecord record = new VerificationRecord();
         record.setUserId(userId);
         record.setAction(action);

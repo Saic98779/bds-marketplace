@@ -11,7 +11,7 @@ public final class ProviderDtos {
     }
 
     public record ProviderCard(
-            Long id,
+            String id,
             String referenceNo,
             String organisationName,
             Enums.ProviderType providerType,

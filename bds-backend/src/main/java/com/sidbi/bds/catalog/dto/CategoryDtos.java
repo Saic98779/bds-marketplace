@@ -33,11 +33,11 @@ public final class CategoryDtos {
     ) {
     }
 
-    public record SubcategoryResponse(Long id, String name, String description, int displayOrder, boolean active, long listingCount) {
+    public record SubcategoryResponse(String id, String name, String description, int displayOrder, boolean active, long listingCount) {
     }
 
     public record CategoryResponse(
-            Long id,
+            String id,
             String code,
             String name,
             String description,

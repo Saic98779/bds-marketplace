@@ -50,22 +50,22 @@ public final class QuotationDtos {
     ) {
     }
 
-    public record ItemResponse(Long id, String description, BigDecimal quantity, String unit, BigDecimal unitPrice, BigDecimal amount) {
+    public record ItemResponse(String id, String description, BigDecimal quantity, String unit, BigDecimal unitPrice, BigDecimal amount) {
     }
 
     public record QuotationResponse(
-            Long id,
+            String id,
             String quotationNumber,
-            Long rfqId,
+            String rfqId,
             String rfqNumber,
             String rfqTitle,
             ProcEnums.RfqStatus rfqStatus,
             LocalDateTime rfqDeadline,
-            Long sellerId,
+            String sellerId,
             String sellerName,
             Double sellerRating,
             Integer sellerRatingCount,
-            Long buyerId,
+            String buyerId,
             String buyerName,
             int versionNo,
             ProcEnums.QuotationStatus status,
@@ -89,7 +89,7 @@ public final class QuotationDtos {
             String decisionRemarks,
             boolean shortlisted,
             boolean editable,
-            Long engagementId,
+            String engagementId,
             List<ItemResponse> items,
             List<RfqDtos.DocumentResponse> attachments,
             LocalDateTime createdAt,
@@ -97,7 +97,7 @@ public final class QuotationDtos {
     ) {
     }
 
-    public record VersionResponse(Long id, int versionNo, BigDecimal totalAmount, String changeSummary, String snapshot, LocalDateTime createdAt) {
+    public record VersionResponse(String id, int versionNo, BigDecimal totalAmount, String changeSummary, String snapshot, LocalDateTime createdAt) {
     }
 
     public record ClarificationRequest(@NotBlank @Size(max = 250) String subject, @NotBlank @Size(max = 4000) String message) {
@@ -115,20 +115,20 @@ public final class QuotationDtos {
     public record CriterionRequest(@NotBlank @Size(max = 150) String name, @NotNull @Min(1) @Max(100) Integer weight) {
     }
 
-    public record ScoreRequest(@NotNull Long quotationId, @NotNull @Min(0) Integer criterionIndex,
+    public record ScoreRequest(@NotNull String quotationId, @NotNull @Min(0) Integer criterionIndex,
                                @NotNull @DecimalMin("0.0") @DecimalMax("10.0") BigDecimal score) {
     }
 
     public record ComparisonRequest(@Valid @Size(min = 1, max = 12) List<CriterionRequest> criteria, @Valid List<ScoreRequest> scores) {
     }
 
-    public record CriterionResponse(Long id, String name, int weight) {
+    public record CriterionResponse(String id, String name, int weight) {
     }
 
     public record ComparisonRow(
-            Long quotationId,
+            String quotationId,
             String quotationNumber,
-            Long sellerId,
+            String sellerId,
             String sellerName,
             Double sellerRating,
             ProcEnums.QuotationStatus status,
@@ -144,7 +144,7 @@ public final class QuotationDtos {
             String methodology,
             String deliverables,
             String relevantExperience,
-            Map<Long, BigDecimal> scores,
+            Map<String, BigDecimal> scores,
             BigDecimal weightedScore,
             Integer rank,
             boolean lowestPrice,

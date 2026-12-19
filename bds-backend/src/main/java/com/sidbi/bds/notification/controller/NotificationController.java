@@ -44,7 +44,7 @@ public class NotificationController {
 
     @PostMapping("/notifications/{notificationId}/read")
     @Operation(summary = "Mark a notification as read")
-    public ApiResponse<NotificationDtos.NotificationResponse> read(@PathVariable Long notificationId) {
+    public ApiResponse<NotificationDtos.NotificationResponse> read(@PathVariable String notificationId) {
         return ApiResponse.ok(notificationService.markRead(CurrentUser.id(), notificationId));
     }
 

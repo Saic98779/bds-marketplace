@@ -2,24 +2,18 @@ package com.sidbi.bds.procurement.repository;
 
 import com.sidbi.bds.procurement.domain.ProcEnums;
 import com.sidbi.bds.procurement.domain.WorkOrder;
-import org.springframework.data.jpa.repository.EntityGraph;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 
-public interface WorkOrderRepository extends JpaRepository<WorkOrder, Long>, JpaSpecificationExecutor<WorkOrder> {
+public interface WorkOrderRepository extends MongoRepository<WorkOrder, String> {
 
-    @EntityGraph(attributePaths = "engagement")
-    Optional<WorkOrder> findWithEngagementById(Long id);
+    List<WorkOrder> findByEngagementIdOrderByCreatedAtDesc(String engagementId);
 
-    List<WorkOrder> findByEngagementIdOrderByCreatedAtDesc(Long engagementId);
+    boolean existsByEngagementIdAndStatusIn(String engagementId, Collection<ProcEnums.WorkOrderStatus> statuses);
 
-    boolean existsByEngagementIdAndStatusIn(Long engagementId, Collection<ProcEnums.WorkOrderStatus> statuses);
+    long countByBuyerIdAndStatus(String buyerId, ProcEnums.WorkOrderStatus status);
 
-    long countByBuyerIdAndStatus(Long buyerId, ProcEnums.WorkOrderStatus status);
-
-    long countBySellerIdAndStatus(Long sellerId, ProcEnums.WorkOrderStatus status);
+    long countBySellerIdAndStatus(String sellerId, ProcEnums.WorkOrderStatus status);
 }

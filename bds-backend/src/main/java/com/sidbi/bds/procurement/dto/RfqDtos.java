@@ -23,8 +23,8 @@ public final class RfqDtos {
 
     public record RfqRequest(
             @NotBlank @Size(min = 5, max = 200) String title,
-            @NotNull Long categoryId,
-            Long subcategoryId,
+            @NotNull String categoryId,
+            String subcategoryId,
             @NotBlank @Size(min = 20, max = 4000) String description,
             @Size(max = 4000) String scopeOfWork,
             @Size(max = 4000) String deliverables,
@@ -39,13 +39,13 @@ public final class RfqDtos {
             LocalDate expectedStartDate,
             @NotNull @Future(message = "Submission deadline must be in the future") LocalDateTime submissionDeadline,
             @NotNull ProcEnums.DistributionMode distributionMode,
-            @Size(max = 25) List<Long> sellerIds,
-            Long sourceListingId,
+            @Size(max = 25) List<String> sellerIds,
+            String sourceListingId,
             Boolean publish
     ) {
     }
 
-    public record InviteRequest(@NotEmpty @Size(max = 25) List<Long> sellerIds) {
+    public record InviteRequest(@NotEmpty @Size(max = 25) List<String> sellerIds) {
     }
 
     public record ExtendDeadlineRequest(@NotNull @Future LocalDateTime submissionDeadline, @Size(max = 500) String remarks) {
@@ -55,7 +55,7 @@ public final class RfqDtos {
     }
 
     public record InvitationResponse(
-            Long sellerId,
+            String sellerId,
             String sellerName,
             ProcEnums.InvitationStatus status,
             String invitedBy,
@@ -68,13 +68,13 @@ public final class RfqDtos {
     }
 
     public record RfqSummary(
-            Long id,
+            String id,
             String rfqNumber,
             String title,
-            Long categoryId,
+            String categoryId,
             String categoryName,
             String subcategoryName,
-            Long buyerId,
+            String buyerId,
             String buyerName,
             String projectState,
             String projectDistrict,
@@ -89,7 +89,7 @@ public final class RfqDtos {
             boolean deadlinePassed,
             ProcEnums.InvitationStatus myInvitationStatus,
             ProcEnums.QuotationStatus myQuotationStatus,
-            Long myQuotationId,
+            String myQuotationId,
             LocalDateTime createdAt,
             LocalDateTime publishedAt
     ) {
@@ -104,22 +104,22 @@ public final class RfqDtos {
             String expectedDuration,
             Integer requiredExperience,
             LocalDate expectedStartDate,
-            Long sourceListingId,
+            String sourceListingId,
             String sourceListingTitle,
             String statusRemarks,
-            Long selectedQuotationId,
+            String selectedQuotationId,
             List<DocumentResponse> attachments,
             List<InvitationResponse> invitations
     ) {
     }
 
-    public record RecommendedSeller(Long sellerId, String name, String state, String district, Double rating, Integer ratingCount) {
+    public record RecommendedSeller(String sellerId, String name, String state, String district, Double rating, Integer ratingCount) {
     }
 
     public record DocumentResponse(
-            Long id,
+            String id,
             ProcEnums.OwnerType ownerType,
-            Long ownerId,
+            String ownerId,
             String category,
             String originalName,
             String contentType,

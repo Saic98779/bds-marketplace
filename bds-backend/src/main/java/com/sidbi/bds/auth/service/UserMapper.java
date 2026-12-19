@@ -10,10 +10,13 @@ import com.sidbi.bds.auth.dto.AuthDtos;
 import com.sidbi.bds.auth.dto.BuyerDtos;
 import com.sidbi.bds.auth.dto.ProviderDtos;
 import com.sidbi.bds.auth.dto.SellerDtos;
+import com.sidbi.bds.auth.repository.UserRepository;
 import com.sidbi.bds.common.client.dto.UserSummary;
 import com.sidbi.bds.common.crypto.Masking;
+import com.sidbi.bds.common.exception.BusinessException;
 import com.sidbi.bds.common.security.Permission;
 import com.sidbi.bds.common.util.Csv;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -24,7 +27,10 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Component
+@RequiredArgsConstructor
 public class UserMapper {
+
+    private final UserRepository userRepository;
 
     public Set<String> permissionCodes(User user) {
         return user.getPermissions().stream().map(Permission::name).collect(Collectors.toCollection(java.util.TreeSet::new));
@@ -50,7 +56,7 @@ public class UserMapper {
     }
 
     public SellerDtos.SellerProfileResponse seller(SellerProfile p, boolean revealSensitive) {
-        User u = p.getUser();
+        User u = userRepository.findById(p.getUserId()).orElseThrow(() -> BusinessException.notFound("User not found"));
         return new SellerDtos.SellerProfileResponse(
                 u.getId(),
                 u.getReferenceNo(),
@@ -95,7 +101,7 @@ public class UserMapper {
     }
 
     public BuyerDtos.BuyerProfileResponse buyer(PurchaserProfile p, boolean revealSensitive) {
-        User u = p.getUser();
+        User u = userRepository.findById(p.getUserId()).orElseThrow(() -> BusinessException.notFound("User not found"));
         return new BuyerDtos.BuyerProfileResponse(
                 u.getId(),
                 u.getReferenceNo(),
@@ -163,7 +169,7 @@ public class UserMapper {
     }
 
     public ProviderDtos.ProviderCard providerCard(SellerProfile p) {
-        User u = p.getUser();
+        User u = userRepository.findById(p.getUserId()).orElseThrow(() -> BusinessException.notFound("User not found"));
         return new ProviderDtos.ProviderCard(
                 u.getId(),
                 u.getReferenceNo(),
@@ -205,15 +211,15 @@ public class UserMapper {
                 u.getReferenceNo(), state, district, rating, ratingCount, permissionCodes(u));
     }
 
-    public static String categoryIdsCsv(List<Long> ids) {
+    public static String categoryIdsCsv(List<String> ids) {
         if (ids == null || ids.isEmpty()) {
             return null;
         }
-        return "," + ids.stream().distinct().map(String::valueOf).collect(Collectors.joining(",")) + ",";
+        return "," + ids.stream().distinct().collect(Collectors.joining(",")) + ",";
     }
 
-    private static List<Long> ids(String csv) {
-        return Csv.split(csv).stream().map(Long::valueOf).toList();
+    private static List<String> ids(String csv) {
+        return Csv.split(csv).stream().distinct().toList();
     }
 
     private static int completion(SellerProfile p) {

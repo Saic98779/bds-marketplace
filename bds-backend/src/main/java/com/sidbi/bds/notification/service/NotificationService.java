@@ -13,6 +13,10 @@ import com.sidbi.bds.notification.repository.NotificationRepository;
 import com.sidbi.bds.notification.repository.NotificationTemplateRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,10 +37,11 @@ public class NotificationService {
     private final NotificationTemplateRepository templateRepository;
     private final IdentityClient identityClient;
     private final EmailSender emailSender;
+    private final MongoTemplate mongoTemplate;
 
     @Transactional
     public int dispatch(NotificationRequest request) {
-        Set<Long> recipients = new LinkedHashSet<>();
+        Set<String> recipients = new LinkedHashSet<>();
         if (request.recipientIds() != null) {
             request.recipientIds().stream().filter(id -> id != null).forEach(recipients::add);
         }
@@ -57,7 +62,7 @@ public class NotificationService {
         Map<String, String> params = request.params() == null ? Map.of() : request.params();
         String title = render(template != null ? template.getTitle() : params.getOrDefault("title", "BDS Marketplace update"), params);
         String message = render(template != null ? template.getMessage() : params.getOrDefault("message", ""), params);
-        for (Long recipientId : recipients) {
+        for (String recipientId : recipients) {
             Notification notification = new Notification();
             notification.setRecipientId(recipientId);
             notification.setTemplateCode(request.templateCode());
@@ -78,7 +83,7 @@ public class NotificationService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<NotificationDtos.NotificationResponse> list(Long userId, boolean unreadOnly, String category, int page, int size) {
+    public PageResponse<NotificationDtos.NotificationResponse> list(String userId, boolean unreadOnly, String category, int page, int size) {
         Page<Notification> result;
         if (unreadOnly) {
             result = notificationRepository.findByRecipientIdAndReadAtIsNull(userId, PageRequestFactory.newestFirst(page, size));
@@ -91,12 +96,12 @@ public class NotificationService {
     }
 
     @Transactional(readOnly = true)
-    public NotificationDtos.UnreadCount unread(Long userId) {
+    public NotificationDtos.UnreadCount unread(String userId) {
         return new NotificationDtos.UnreadCount(notificationRepository.countByRecipientIdAndReadAtIsNull(userId));
     }
 
     @Transactional
-    public NotificationDtos.NotificationResponse markRead(Long userId, Long id) {
+    public NotificationDtos.NotificationResponse markRead(String userId, String id) {
         Notification notification = notificationRepository.findByIdAndRecipientId(id, userId)
                 .orElseThrow(() -> BusinessException.notFound("Notification not found"));
         if (notification.getReadAt() == null) {
@@ -106,8 +111,10 @@ public class NotificationService {
     }
 
     @Transactional
-    public int markAllRead(Long userId) {
-        return notificationRepository.markAllRead(userId, LocalDateTime.now());
+    public int markAllRead(String userId) {
+        Query query = Query.query(Criteria.where("recipientId").is(userId).and("readAt").isNull());
+        Update update = new Update().set("readAt", LocalDateTime.now());
+        return (int) mongoTemplate.updateMulti(query, update, Notification.class).getModifiedCount();
     }
 
     public EmailSender.Result sendDirect(NotificationDtos.EmailRequest request) {

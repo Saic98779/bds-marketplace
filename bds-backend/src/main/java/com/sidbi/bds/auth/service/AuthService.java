@@ -110,7 +110,7 @@ public class AuthService {
                 .orElseThrow(() -> BusinessException.unauthorized("Session expired. Please sign in again."));
         if (token.isRevoked() || token.getExpiresAt().isBefore(LocalDateTime.now())) {
             if (token.isRevoked()) {
-                refreshTokenRepository.revokeAllForUser(token.getUserId());
+                refreshTokenRepository.deleteByUserId(token.getUserId());
             }
             throw BusinessException.unauthorized("Session expired. Please sign in again.");
         }
@@ -149,13 +149,13 @@ public class AuthService {
         applyPassword(user, password);
         user.setLockedUntil(null);
         user.setFailedAttempts(0);
-        refreshTokenRepository.revokeAllForUser(user.getId());
+        refreshTokenRepository.deleteByUserId(user.getId());
         notificationClient.notify(user.getId(), "PASSWORD_CHANGED", "SECURITY", null, Map.of("name", user.getFullName()));
         notificationClient.audit("PASSWORD_RESET", "USER", user.getId(), "Password reset via OTP");
     }
 
     @Transactional
-    public void changePassword(Long userId, AuthDtos.ChangePasswordRequest request) {
+    public void changePassword(String userId, AuthDtos.ChangePasswordRequest request) {
         User user = userRepository.findById(userId).orElseThrow(() -> BusinessException.notFound("User not found"));
         if (!passwordEncoder.matches(transportCrypto.reveal(request.currentPassword()), user.getPasswordHash())) {
             throw BusinessException.badRequest("Current password is incorrect");
@@ -171,13 +171,13 @@ public class AuthService {
     }
 
     @Transactional(readOnly = true)
-    public AuthDtos.MeResponse me(Long userId) {
+    public AuthDtos.MeResponse me(String userId) {
         User user = userRepository.findById(userId).orElseThrow(() -> BusinessException.notFound("User not found"));
         return mapper.me(user, organisationName(user));
     }
 
     @Transactional
-    public AuthDtos.MeResponse updatePreferences(Long userId, AuthDtos.PreferencesRequest request) {
+    public AuthDtos.MeResponse updatePreferences(String userId, AuthDtos.PreferencesRequest request) {
         User user = userRepository.findById(userId).orElseThrow(() -> BusinessException.notFound("User not found"));
         user.setEmailAlerts(request.emailAlerts());
         return mapper.me(user, organisationName(user));
@@ -238,6 +238,6 @@ public class AuthService {
     @Scheduled(fixedDelay = 3_600_000, initialDelay = 600_000)
     @Transactional
     public void purgeTokens() {
-        refreshTokenRepository.purgeExpired(LocalDateTime.now().minusDays(1));
+        refreshTokenRepository.deleteByExpiresAtBefore(LocalDateTime.now().minusDays(1));
     }
 }

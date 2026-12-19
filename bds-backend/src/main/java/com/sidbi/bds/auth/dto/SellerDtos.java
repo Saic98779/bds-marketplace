@@ -41,7 +41,7 @@ public final class SellerDtos {
             @NotBlank @Size(max = 100) String district,
             @Pattern(regexp = PINCODE_REGEX, message = "Enter a valid pincode") String pincode,
             @NotNull Enums.ProviderType providerType,
-            @Size(max = 10) List<Long> categoryIds,
+            @Size(max = 10) List<String> categoryIds,
             @Size(max = 10) List<String> categoryNames,
             @Size(max = 25) List<String> expertise,
             @Size(max = 25) List<String> industries,
@@ -68,7 +68,7 @@ public final class SellerDtos {
             @NotBlank @Size(max = 100) String district,
             @Pattern(regexp = PINCODE_REGEX, message = "Enter a valid pincode") String pincode,
             @NotNull Enums.ProviderType providerType,
-            @Size(max = 10) List<Long> categoryIds,
+            @Size(max = 10) List<String> categoryIds,
             @Size(max = 10) List<String> categoryNames,
             @Size(max = 25) List<String> expertise,
             @Size(max = 25) List<String> industries,
@@ -87,7 +87,7 @@ public final class SellerDtos {
     }
 
     public record SellerProfileResponse(
-            Long userId,
+            String userId,
             String referenceNo,
             String fullName,
             String email,
@@ -105,7 +105,7 @@ public final class SellerDtos {
             String district,
             String pincode,
             Enums.ProviderType providerType,
-            List<Long> categoryIds,
+            List<String> categoryIds,
             List<String> categoryNames,
             List<String> expertise,
             List<String> industries,
@@ -130,7 +130,7 @@ public final class SellerDtos {
     }
 
     public record DocumentResponse(
-            Long id,
+            String id,
             Enums.DocumentType documentType,
             String originalName,
             String contentType,
@@ -145,7 +145,7 @@ public final class SellerDtos {
     }
 
     public record VerificationRecordResponse(
-            Long id,
+            String id,
             Enums.VerificationAction action,
             Enums.UserStatus fromStatus,
             Enums.UserStatus toStatus,

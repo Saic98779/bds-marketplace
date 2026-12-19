@@ -10,6 +10,7 @@ import com.sidbi.bds.catalog.repository.CatalogSellerRepository;
 import com.sidbi.bds.catalog.repository.ListingModerationRepository;
 import com.sidbi.bds.catalog.repository.ServiceCategoryRepository;
 import com.sidbi.bds.catalog.repository.ServiceListingRepository;
+import com.sidbi.bds.catalog.repository.ServiceSubcategoryRepository;
 import com.sidbi.bds.common.client.IdentityClient;
 import com.sidbi.bds.common.client.dto.UserSummary;
 import com.sidbi.bds.common.util.References;
@@ -17,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,10 +28,12 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 @Component
+@Order(1)
 @RequiredArgsConstructor
 public class CatalogSeeder implements ApplicationRunner {
 
     private final ServiceCategoryRepository categoryRepository;
+    private final ServiceSubcategoryRepository subcategoryRepository;
     private final ServiceListingRepository listingRepository;
     private final CatalogSellerRepository sellerRepository;
     private final ListingModerationRepository moderationRepository;
@@ -86,16 +90,16 @@ public class CatalogSeeder implements ApplicationRunner {
             category.setDescription(seed.description());
             category.setDisplayOrder(order++);
             category.setActive(true);
+            categoryRepository.save(category);
             int subOrder = 1;
             for (String name : seed.subcategories()) {
                 ServiceSubcategory sub = new ServiceSubcategory();
-                sub.setCategory(category);
+                sub.setCategoryId(category.getId());
                 sub.setName(name);
                 sub.setDisplayOrder(subOrder++);
                 sub.setActive(true);
-                category.getSubcategories().add(sub);
+                subcategoryRepository.save(sub);
             }
-            categoryRepository.save(category);
         }
     }
 
@@ -125,17 +129,22 @@ public class CatalogSeeder implements ApplicationRunner {
         sellerRepository.save(catalogSeller);
 
         List<ServiceCategory> categories = categoryRepository.findAllByOrderByDisplayOrderAscNameAsc();
-        listing(seller, categories.get(0), 0, "Detailed Project Report (DPR) for Term Loan",
+        ServiceCategory cat0 = categories.get(0);
+        List<ServiceSubcategory> subs0 = subcategoryRepository.findByCategoryIdOrderByDisplayOrderAscNameAsc(cat0.getId());
+        ServiceCategory cat1 = categories.get(1);
+        List<ServiceSubcategory> subs1 = subcategoryRepository.findByCategoryIdOrderByDisplayOrderAscNameAsc(cat1.getId());
+
+        listing(seller, cat0, subs0, 0, "Detailed Project Report (DPR) for Term Loan",
                 "Bank-ready DPR covering technical, market and financial viability for MSME term loan applications.",
                 "Site visit, promoter discussion, market assessment, cost of project, means of finance, 7-year projections, ratio analysis and sensitivity analysis.",
                 "Bank-ready DPR (PDF and editable Word), financial model (Excel), presentation deck",
                 CatalogEnums.DeliveryMode.HYBRID, "3-4 weeks", new BigDecimal("45000"), CatalogEnums.PricingModel.FIXED_FEE, 12, true);
-        listing(seller, categories.get(1), 1, "Financial Modelling & Credit Appraisal Support",
+        listing(seller, cat1, subs1, 1, "Financial Modelling & Credit Appraisal Support",
                 "Integrated three-statement financial model with DSCR, IRR and break-even analysis aligned to lender formats.",
                 "Assumption workshop, revenue and cost build-up, funding structure, scenario analysis and lender query support.",
                 "Financial model, assumptions note, CMA data, query response support",
                 CatalogEnums.DeliveryMode.ONLINE, "2 weeks", new BigDecimal("30000"), CatalogEnums.PricingModel.PER_ASSIGNMENT, 10, true);
-        listing(seller, categories.get(1), 3, "CGTMSE & Collateral-free Credit Facilitation",
+        listing(seller, cat1, subs1, 3, "CGTMSE & Collateral-free Credit Facilitation",
                 "End-to-end support for collateral-free credit under CGTMSE including eligibility review and documentation.",
                 "Eligibility assessment, documentation checklist, application preparation, bank liaison guidance.",
                 "Eligibility report, complete application file, lender liaison note",
@@ -143,15 +152,22 @@ public class CatalogSeeder implements ApplicationRunner {
         demoDone = true;
     }
 
-    private void listing(UserSummary seller, ServiceCategory category, int subIndex, String title, String description,
-                         String scope, String deliverables, CatalogEnums.DeliveryMode mode, String duration, BigDecimal fee,
+    private void listing(UserSummary seller, ServiceCategory category, List<ServiceSubcategory> subcategories,
+                         int subIndex, String title, String description, String scope, String deliverables,
+                         CatalogEnums.DeliveryMode mode, String duration, BigDecimal fee,
                          CatalogEnums.PricingModel pricing, int experience, boolean featured) {
         ServiceListing listing = new ServiceListing();
         listing.setSellerId(seller.id());
         listing.setSellerName(seller.displayName());
         listing.setTitle(title);
-        listing.setCategory(category);
-        listing.setSubcategory(category.getSubcategories().size() > subIndex ? category.getSubcategories().get(subIndex) : null);
+        listing.setCategoryId(category.getId());
+        listing.setCategoryName(category.getName());
+        listing.setCategoryIcon(category.getIcon());
+        if (subcategories != null && subcategories.size() > subIndex) {
+            ServiceSubcategory sub = subcategories.get(subIndex);
+            listing.setSubcategoryId(sub.getId());
+            listing.setSubcategoryName(sub.getName());
+        }
         listing.setShortDescription(description);
         listing.setDescription(description + " Delivered by experienced chartered accountants and sector specialists with a structured, lender-aligned methodology.");
         listing.setScopeOfWork(scope);
@@ -175,6 +191,7 @@ public class CatalogSeeder implements ApplicationRunner {
         listing.setModerationRemarks("Demo listing");
         listingRepository.save(listing);
         listing.setReferenceNo(References.of("SVC", listing.getId()));
+        listingRepository.save(listing);
         ListingModeration moderation = new ListingModeration();
         moderation.setListingId(listing.getId());
         moderation.setAction(CatalogEnums.ModerationAction.APPROVED);

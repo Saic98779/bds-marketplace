@@ -59,31 +59,31 @@ public class SellerListingController {
 
     @GetMapping("/{listingId}")
     @Operation(summary = "Get own listing")
-    public ApiResponse<ListingDtos.ListingDetail> detail(@PathVariable Long listingId) {
+    public ApiResponse<ListingDtos.ListingDetail> detail(@PathVariable String listingId) {
         return ApiResponse.ok(listingService.mineDetail(listingId));
     }
 
     @PutMapping("/{listingId}")
     @Operation(summary = "Update a listing; published listings return to moderation")
-    public ApiResponse<ListingDtos.ListingDetail> update(@PathVariable Long listingId, @Valid @RequestBody ListingDtos.ListingRequest request) {
+    public ApiResponse<ListingDtos.ListingDetail> update(@PathVariable String listingId, @Valid @RequestBody ListingDtos.ListingRequest request) {
         return ApiResponse.ok("Service listing updated", listingService.update(listingId, request));
     }
 
     @PostMapping("/{listingId}/submit")
     @Operation(summary = "Submit listing for administrator approval")
-    public ApiResponse<ListingDtos.ListingDetail> submit(@PathVariable Long listingId) {
+    public ApiResponse<ListingDtos.ListingDetail> submit(@PathVariable String listingId) {
         return ApiResponse.ok("Submitted for approval", listingService.submit(listingId));
     }
 
     @PostMapping("/{listingId}/deactivate")
     @Operation(summary = "Deactivate a listing")
-    public ApiResponse<ListingDtos.ListingDetail> deactivate(@PathVariable Long listingId, @Valid @RequestBody RemarksRequest request) {
+    public ApiResponse<ListingDtos.ListingDetail> deactivate(@PathVariable String listingId, @Valid @RequestBody RemarksRequest request) {
         return ApiResponse.ok("Listing deactivated", listingService.deactivate(listingId, request.remarks()));
     }
 
     @DeleteMapping("/{listingId}")
     @Operation(summary = "Delete a draft listing")
-    public ApiResponse<Void> delete(@PathVariable Long listingId) {
+    public ApiResponse<Void> delete(@PathVariable String listingId) {
         listingService.delete(listingId);
         return ApiResponse.message("Listing deleted");
     }
@@ -91,7 +91,7 @@ public class SellerListingController {
     @PostMapping(value = "/{listingId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Attach a supporting document or portfolio file")
-    public ApiResponse<ListingDtos.AttachmentResponse> attach(@PathVariable Long listingId,
+    public ApiResponse<ListingDtos.AttachmentResponse> attach(@PathVariable String listingId,
                                                               @RequestParam(value = "label", required = false) String label,
                                                               @RequestPart("file") MultipartFile file) {
         return ApiResponse.created("Attachment uploaded", listingService.addAttachment(listingId, label, file));
@@ -99,14 +99,14 @@ public class SellerListingController {
 
     @DeleteMapping("/{listingId}/attachments/{attachmentId}")
     @Operation(summary = "Remove an attachment")
-    public ApiResponse<Void> detach(@PathVariable Long listingId, @PathVariable Long attachmentId) {
+    public ApiResponse<Void> detach(@PathVariable String listingId, @PathVariable String attachmentId) {
         listingService.removeAttachment(listingId, attachmentId);
         return ApiResponse.message("Attachment removed");
     }
 
     @GetMapping("/{listingId}/history")
     @Operation(summary = "Moderation history of a listing")
-    public ApiResponse<List<ListingDtos.ModerationResponse>> history(@PathVariable Long listingId) {
+    public ApiResponse<List<ListingDtos.ModerationResponse>> history(@PathVariable String listingId) {
         return ApiResponse.ok(listingService.history(listingId));
     }
 }

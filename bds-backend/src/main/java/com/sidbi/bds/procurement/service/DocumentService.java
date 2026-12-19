@@ -48,7 +48,7 @@ public class DocumentService {
     private final NotificationClient notificationClient;
 
     @Transactional
-    public RfqDtos.DocumentResponse upload(ProcEnums.OwnerType ownerType, Long ownerId, String category, MultipartFile file) {
+    public RfqDtos.DocumentResponse upload(ProcEnums.OwnerType ownerType, String ownerId, String category, MultipartFile file) {
         AuthUser user = CurrentUser.get();
         if (repository.countByOwnerTypeAndOwnerId(ownerType, ownerId) >= MAX_PER_OWNER) {
             throw BusinessException.badRequest("Maximum number of attachments reached");
@@ -71,12 +71,12 @@ public class DocumentService {
     }
 
     @Transactional(readOnly = true)
-    public List<RfqDtos.DocumentResponse> list(ProcEnums.OwnerType ownerType, Long ownerId) {
+    public List<RfqDtos.DocumentResponse> list(ProcEnums.OwnerType ownerType, String ownerId) {
         return repository.findByOwnerTypeAndOwnerIdOrderByCreatedAtAsc(ownerType, ownerId).stream().map(this::map).toList();
     }
 
     @Transactional
-    public void delete(Long documentId) {
+    public void delete(String documentId) {
         AuthUser user = CurrentUser.get();
         ProcurementDocument document = repository.findById(documentId).orElseThrow(() -> BusinessException.notFound("Document not found"));
         if (!user.isAdmin() && !document.getUploadedBy().equals(user.userId())) {
@@ -94,7 +94,7 @@ public class DocumentService {
     }
 
     @Transactional(readOnly = true)
-    public ResponseEntity<Resource> download(Long documentId) {
+    public ResponseEntity<Resource> download(String documentId) {
         ProcurementDocument document = repository.findById(documentId).orElseThrow(() -> BusinessException.notFound("Document not found"));
         if (!canAccess(document, CurrentUser.get())) {
             throw BusinessException.notFound("Document not found");
@@ -108,7 +108,7 @@ public class DocumentService {
         if (user.isAdmin()) {
             return user.has(Permission.RFQ_MONITOR) || user.has(Permission.GRIEVANCE_MANAGE);
         }
-        Long uid = user.userId();
+        String uid = user.userId();
         return switch (document.getOwnerType()) {
             case RFQ -> {
                 Rfq rfq = rfqRepository.findById(document.getOwnerId()).orElse(null);
@@ -139,7 +139,7 @@ public class DocumentService {
                 d.getContentType(), d.getFileSize(), d.getUploaderRole(), d.getUploaderName(), d.getCreatedAt());
     }
 
-    private static String folder(ProcEnums.OwnerType type, Long ownerId) {
+    private static String folder(ProcEnums.OwnerType type, String ownerId) {
         return "procurement/" + type.name().toLowerCase() + "/" + ownerId;
     }
 }

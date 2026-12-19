@@ -17,6 +17,7 @@ import com.sidbi.bds.procurement.dto.QuotationDtos;
 import com.sidbi.bds.procurement.repository.EvaluationCriterionRepository;
 import com.sidbi.bds.procurement.repository.EvaluationScoreRepository;
 import com.sidbi.bds.procurement.repository.QuotationRepository;
+import com.sidbi.bds.procurement.repository.RfqRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -40,6 +41,7 @@ public class ComparisonService {
             + "factors together and record the reason for your selection.";
 
     private final RfqService rfqService;
+    private final RfqRepository rfqRepository;
     private final QuotationRepository quotationRepository;
     private final EvaluationCriterionRepository criterionRepository;
     private final EvaluationScoreRepository scoreRepository;
@@ -49,23 +51,23 @@ public class ComparisonService {
     private final ProcMapper mapper;
 
     @Transactional(readOnly = true)
-    public QuotationDtos.ComparisonResponse get(Long rfqId) {
+    public QuotationDtos.ComparisonResponse get(String rfqId) {
         Rfq rfq = access(rfqId);
         return build(rfq);
     }
 
     @Transactional
-    public QuotationDtos.ComparisonResponse save(Long rfqId, QuotationDtos.ComparisonRequest request) {
+    public QuotationDtos.ComparisonResponse save(String rfqId, QuotationDtos.ComparisonRequest request) {
         guard.buyer(Permission.QUOTATION_EVALUATE);
         Rfq rfq = rfqService.ownedByBuyer(rfqId);
         int totalWeight = request.criteria().stream().mapToInt(QuotationDtos.CriterionRequest::weight).sum();
         if (totalWeight != 100) {
             throw BusinessException.badRequest("Criteria weights must add up to 100 (currently " + totalWeight + ")");
         }
-        List<Long> validIds = quotationRepository.findByRfqIdAndStatusIn(rfqId, ProcEnums.QuotationStatus.VISIBLE_TO_BUYER)
+        List<String> validIds = quotationRepository.findByRfqIdAndStatusIn(rfqId, ProcEnums.QuotationStatus.VISIBLE_TO_BUYER)
                 .stream().map(Quotation::getId).toList();
-        scoreRepository.deleteByRfq(rfqId);
-        criterionRepository.deleteByRfq(rfqId);
+        scoreRepository.deleteByRfqId(rfqId);
+        criterionRepository.deleteByRfqId(rfqId);
         List<EvaluationCriterion> criteria = new ArrayList<>();
         int order = 0;
         for (QuotationDtos.CriterionRequest c : request.criteria()) {
@@ -95,13 +97,14 @@ public class ComparisonService {
         }
         if (rfq.getStatus() == ProcEnums.RfqStatus.RESPONSES_RECEIVED) {
             rfq.setStatus(ProcEnums.RfqStatus.UNDER_EVALUATION);
+            rfqRepository.save(rfq);
         }
         notificationClient.audit("QUOTATIONS_EVALUATED", "RFQ", rfqId, criteria.size() + " criteria");
         return build(rfq);
     }
 
     @Transactional(readOnly = true)
-    public ResponseEntity<byte[]> export(Long rfqId, ReportFormat format) {
+    public ResponseEntity<byte[]> export(String rfqId, ReportFormat format) {
         Rfq rfq = access(rfqId);
         QuotationDtos.ComparisonResponse comparison = build(rfq);
         List<String> headers = new ArrayList<>(List.of("Rank", "Quotation", "Provider", "Fee", "Taxes", "Other", "Total",
@@ -122,7 +125,7 @@ public class ComparisonService {
         return exporter.export(table, format, "comparison-" + rfq.getRfqNumber());
     }
 
-    private Rfq access(Long rfqId) {
+    private Rfq access(String rfqId) {
         if (CurrentUser.get().isAdmin()) {
             guard.admin(Permission.RFQ_MONITOR);
             return rfqService.rfq(rfqId);
@@ -137,16 +140,16 @@ public class ComparisonService {
         List<Quotation> quotations = quotationRepository.findByRfqIdAndStatusInOrderByTotalAmountAsc(rfq.getId(),
                 ProcEnums.QuotationStatus.VISIBLE_TO_BUYER);
         List<EvaluationCriterion> criteria = criterionRepository.findByRfqIdOrderByDisplayOrderAsc(rfq.getId());
-        Map<Long, Map<Long, BigDecimal>> scores = new HashMap<>();
+        Map<String, Map<String, BigDecimal>> scores = new HashMap<>();
         for (EvaluationScore s : scoreRepository.findByRfqId(rfq.getId())) {
             scores.computeIfAbsent(s.getQuotationId(), k -> new LinkedHashMap<>()).put(s.getCriterionId(), s.getScore());
         }
-        Map<Long, UserSummary> sellers = guard.summaries(quotations.stream().map(Quotation::getSellerId).toList());
+        Map<String, UserSummary> sellers = guard.summaries(quotations.stream().map(Quotation::getSellerId).toList());
         BigDecimal lowest = quotations.stream().map(Quotation::getTotalAmount).filter(Objects::nonNull).min(BigDecimal::compareTo).orElse(null);
         Integer shortest = quotations.stream().map(Quotation::getTimelineDays).filter(Objects::nonNull).min(Integer::compareTo).orElse(null);
         List<QuotationDtos.ComparisonRow> rows = new ArrayList<>();
         for (Quotation q : quotations) {
-            Map<Long, BigDecimal> qScores = scores.getOrDefault(q.getId(), Map.of());
+            Map<String, BigDecimal> qScores = scores.getOrDefault(q.getId(), Map.of());
             BigDecimal weighted = null;
             if (!criteria.isEmpty() && !qScores.isEmpty()) {
                 BigDecimal total = BigDecimal.ZERO;
@@ -167,7 +170,7 @@ public class ComparisonService {
         }
         List<QuotationDtos.ComparisonRow> ranked = rank(rows);
         return new QuotationDtos.ComparisonResponse(
-                mapper.rfq(rfq, quotations.size(), null, null),
+                mapper.rfq(rfq, 0, quotations.size(), null, null),
                 criteria.stream().map(c -> new QuotationDtos.CriterionResponse(c.getId(), c.getName(), c.getWeight())).toList(),
                 ranked,
                 NOTE);
@@ -176,7 +179,7 @@ public class ComparisonService {
     private static List<QuotationDtos.ComparisonRow> rank(List<QuotationDtos.ComparisonRow> rows) {
         List<QuotationDtos.ComparisonRow> scored = rows.stream().filter(r -> r.weightedScore() != null)
                 .sorted(Comparator.comparing(QuotationDtos.ComparisonRow::weightedScore).reversed()).toList();
-        Map<Long, Integer> ranks = new HashMap<>();
+        Map<String, Integer> ranks = new HashMap<>();
         for (int i = 0; i < scored.size(); i++) {
             ranks.put(scored.get(i).quotationId(), i + 1);
         }

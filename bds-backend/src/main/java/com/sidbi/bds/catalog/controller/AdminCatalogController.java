@@ -59,26 +59,26 @@ public class AdminCatalogController {
 
     @PutMapping("/categories/{categoryId}")
     @Operation(summary = "Update a category")
-    public ApiResponse<CategoryDtos.CategoryResponse> updateCategory(@PathVariable Long categoryId, @Valid @RequestBody CategoryDtos.CategoryRequest request) {
+    public ApiResponse<CategoryDtos.CategoryResponse> updateCategory(@PathVariable String categoryId, @Valid @RequestBody CategoryDtos.CategoryRequest request) {
         return ApiResponse.ok("Category updated", categoryService.update(categoryId, request));
     }
 
     @PatchMapping("/categories/{categoryId}/status")
     @Operation(summary = "Activate or deactivate a category")
-    public ApiResponse<CategoryDtos.CategoryResponse> categoryStatus(@PathVariable Long categoryId, @RequestBody Map<String, Boolean> body) {
+    public ApiResponse<CategoryDtos.CategoryResponse> categoryStatus(@PathVariable String categoryId, @RequestBody Map<String, Boolean> body) {
         return ApiResponse.ok("Category status updated", categoryService.setActive(categoryId, Boolean.TRUE.equals(body.get("active"))));
     }
 
     @PostMapping("/categories/{categoryId}/subcategories")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Add a subcategory")
-    public ApiResponse<CategoryDtos.CategoryResponse> addSubcategory(@PathVariable Long categoryId, @Valid @RequestBody CategoryDtos.SubcategoryRequest request) {
+    public ApiResponse<CategoryDtos.CategoryResponse> addSubcategory(@PathVariable String categoryId, @Valid @RequestBody CategoryDtos.SubcategoryRequest request) {
         return ApiResponse.created("Subcategory added", categoryService.addSubcategory(categoryId, request));
     }
 
     @PutMapping("/categories/{categoryId}/subcategories/{subcategoryId}")
     @Operation(summary = "Update a subcategory")
-    public ApiResponse<CategoryDtos.CategoryResponse> updateSubcategory(@PathVariable Long categoryId, @PathVariable Long subcategoryId,
+    public ApiResponse<CategoryDtos.CategoryResponse> updateSubcategory(@PathVariable String categoryId, @PathVariable String subcategoryId,
                                                                         @Valid @RequestBody CategoryDtos.SubcategoryRequest request) {
         return ApiResponse.ok("Subcategory updated", categoryService.updateSubcategory(categoryId, subcategoryId, request));
     }
@@ -87,8 +87,8 @@ public class AdminCatalogController {
     @Operation(summary = "Search listings for moderation")
     public ApiResponse<PageResponse<ListingDtos.ListingCard>> listings(@RequestParam(required = false) CatalogEnums.ListingStatus status,
                                                                        @RequestParam(required = false) String q,
-                                                                       @RequestParam(required = false) Long categoryId,
-                                                                       @RequestParam(required = false) Long sellerId,
+                                                                       @RequestParam(required = false) String categoryId,
+                                                                       @RequestParam(required = false) String sellerId,
                                                                        @RequestParam(defaultValue = "0") int page,
                                                                        @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(moderationService.list(new ModerationService.AdminListingFilter(status, q, categoryId, sellerId), page, size));
@@ -103,20 +103,20 @@ public class AdminCatalogController {
 
     @GetMapping("/services/{listingId}")
     @Operation(summary = "Get listing detail for moderation")
-    public ApiResponse<ListingDtos.ListingDetail> listing(@PathVariable Long listingId) {
+    public ApiResponse<ListingDtos.ListingDetail> listing(@PathVariable String listingId) {
         return ApiResponse.ok(moderationService.detail(listingId));
     }
 
     @GetMapping("/services/{listingId}/history")
     @Operation(summary = "Moderation history")
-    public ApiResponse<List<ListingDtos.ModerationResponse>> history(@PathVariable Long listingId) {
+    public ApiResponse<List<ListingDtos.ModerationResponse>> history(@PathVariable String listingId) {
         return ApiResponse.ok(listingService.history(listingId));
     }
 
     @PostMapping(value = "/services/{listingId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Attach a file to a listing")
-    public ApiResponse<ListingDtos.AttachmentResponse> attach(@PathVariable Long listingId,
+    public ApiResponse<ListingDtos.AttachmentResponse> attach(@PathVariable String listingId,
                                                               @RequestParam(value = "label", required = false) String label,
                                                               @RequestPart("file") MultipartFile file) {
         return ApiResponse.created("Attachment uploaded", listingService.addAttachment(listingId, label, file));
@@ -124,43 +124,43 @@ public class AdminCatalogController {
 
     @PostMapping("/services/{listingId}/start-review")
     @Operation(summary = "Take a submitted listing under review")
-    public ApiResponse<ListingDtos.ListingDetail> startReview(@PathVariable Long listingId) {
+    public ApiResponse<ListingDtos.ListingDetail> startReview(@PathVariable String listingId) {
         return ApiResponse.ok("Review started", moderationService.startReview(listingId));
     }
 
     @PostMapping("/services/{listingId}/approve")
     @Operation(summary = "Approve and publish a listing")
-    public ApiResponse<ListingDtos.ListingDetail> approve(@PathVariable Long listingId, @Valid @RequestBody RemarksRequest request) {
+    public ApiResponse<ListingDtos.ListingDetail> approve(@PathVariable String listingId, @Valid @RequestBody RemarksRequest request) {
         return ApiResponse.ok("Listing approved and published", moderationService.approve(listingId, request.remarks()));
     }
 
     @PostMapping("/services/{listingId}/reject")
     @Operation(summary = "Reject a listing")
-    public ApiResponse<ListingDtos.ListingDetail> reject(@PathVariable Long listingId, @Valid @RequestBody RequiredRemarksRequest request) {
+    public ApiResponse<ListingDtos.ListingDetail> reject(@PathVariable String listingId, @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("Listing rejected", moderationService.reject(listingId, request.remarks()));
     }
 
     @PostMapping("/services/{listingId}/request-correction")
     @Operation(summary = "Request corrections from the seller")
-    public ApiResponse<ListingDtos.ListingDetail> correction(@PathVariable Long listingId, @Valid @RequestBody RequiredRemarksRequest request) {
+    public ApiResponse<ListingDtos.ListingDetail> correction(@PathVariable String listingId, @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("Correction requested", moderationService.requestCorrection(listingId, request.remarks()));
     }
 
     @PostMapping("/services/{listingId}/flag")
     @Operation(summary = "Flag a published listing and hide it")
-    public ApiResponse<ListingDtos.ListingDetail> flag(@PathVariable Long listingId, @Valid @RequestBody RequiredRemarksRequest request) {
+    public ApiResponse<ListingDtos.ListingDetail> flag(@PathVariable String listingId, @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("Listing flagged", moderationService.flag(listingId, request.remarks()));
     }
 
     @PostMapping("/services/{listingId}/deactivate")
     @Operation(summary = "Deactivate a listing")
-    public ApiResponse<ListingDtos.ListingDetail> deactivate(@PathVariable Long listingId, @Valid @RequestBody RequiredRemarksRequest request) {
+    public ApiResponse<ListingDtos.ListingDetail> deactivate(@PathVariable String listingId, @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("Listing deactivated", moderationService.deactivate(listingId, request.remarks()));
     }
 
     @PutMapping("/services/{listingId}/featured")
     @Operation(summary = "Feature a listing on the homepage")
-    public ApiResponse<ListingDtos.ListingDetail> featured(@PathVariable Long listingId, @RequestBody Map<String, Boolean> body) {
+    public ApiResponse<ListingDtos.ListingDetail> featured(@PathVariable String listingId, @RequestBody Map<String, Boolean> body) {
         return ApiResponse.ok("Featured flag updated", moderationService.setFeatured(listingId, Boolean.TRUE.equals(body.get("featured"))));
     }
 
@@ -173,8 +173,8 @@ public class AdminCatalogController {
     @GetMapping("/catalog/reports/services")
     @Operation(summary = "Export service catalogue")
     public ResponseEntity<byte[]> report(@RequestParam(required = false) CatalogEnums.ListingStatus status,
-                                         @RequestParam(required = false) Long categoryId,
-                                         @RequestParam(required = false) Long sellerId,
+                                         @RequestParam(required = false) String categoryId,
+                                         @RequestParam(required = false) String sellerId,
                                          @RequestParam(defaultValue = "XLSX") ReportFormat format) {
         return moderationService.report(new ModerationService.AdminListingFilter(status, null, categoryId, sellerId), format);
     }

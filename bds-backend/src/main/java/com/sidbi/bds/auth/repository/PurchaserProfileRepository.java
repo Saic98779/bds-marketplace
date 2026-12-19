@@ -1,25 +1,15 @@
 package com.sidbi.bds.auth.repository;
 
 import com.sidbi.bds.auth.domain.PurchaserProfile;
-import org.springframework.data.jpa.repository.EntityGraph;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-public interface PurchaserProfileRepository extends JpaRepository<PurchaserProfile, Long> {
+public interface PurchaserProfileRepository extends MongoRepository<PurchaserProfile, String> {
 
-    @EntityGraph(attributePaths = "user")
-    Optional<PurchaserProfile> findByUserId(Long userId);
+    Optional<PurchaserProfile> findByUserId(String userId);
 
-    @EntityGraph(attributePaths = "user")
-    List<PurchaserProfile> findByUserIdIn(Collection<Long> userIds);
-
-    @Query("select p.purchaserType, count(p) from PurchaserProfile p group by p.purchaserType")
-    List<Object[]> countByType();
-
-    @Query("select p.industrySector, count(p) from PurchaserProfile p where p.industrySector is not null group by p.industrySector order by count(p) desc")
-    List<Object[]> countByIndustry();
+    List<PurchaserProfile> findByUserIdIn(Collection<String> userIds);
 }

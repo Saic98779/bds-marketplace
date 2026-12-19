@@ -1,4 +1,4 @@
 package com.sidbi.bds.common.client.dto;
 
-public record CategoryRef(Long categoryId, String categoryName, Long subcategoryId, String subcategoryName) {
+public record CategoryRef(String categoryId, String categoryName, String subcategoryId, String subcategoryName) {
 }

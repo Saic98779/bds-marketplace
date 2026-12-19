@@ -8,6 +8,8 @@ import com.sidbi.bds.auth.repository.PurchaserProfileRepository;
 import com.sidbi.bds.auth.repository.SellerProfileRepository;
 import com.sidbi.bds.auth.repository.UserRepository;
 import com.sidbi.bds.auth.service.UserMapper;
+import com.sidbi.bds.catalog.domain.ServiceCategory;
+import com.sidbi.bds.catalog.repository.ServiceCategoryRepository;
 import com.sidbi.bds.common.crypto.FieldCrypto;
 import com.sidbi.bds.common.security.Permission;
 import com.sidbi.bds.common.security.Role;
@@ -15,6 +17,7 @@ import com.sidbi.bds.common.util.References;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +28,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 @Component
+@Order(2)
 @RequiredArgsConstructor
 public class BootstrapInitializer implements ApplicationRunner {
 
@@ -34,6 +38,7 @@ public class BootstrapInitializer implements ApplicationRunner {
     private final PurchaserProfileRepository purchaserProfileRepository;
     private final PasswordEncoder passwordEncoder;
     private final FieldCrypto crypto;
+    private final ServiceCategoryRepository categoryRepository;
 
     @Override
     @Transactional
@@ -45,22 +50,28 @@ public class BootstrapInitializer implements ApplicationRunner {
             admin.setPermissions(EnumSet.copyOf(Permission.defaultsFor(Role.ADMIN)));
             userRepository.save(admin);
             admin.setReferenceNo(References.of("ADM", admin.getId()));
+            userRepository.save(admin);
         }
         if (bootstrap.isDemoUsers() && bootstrap.getDemoPassword() != null
                 && !userRepository.existsByEmailHash(crypto.blindIndex("seller@bdsmarketplace.in"))) {
-            createDemoSeller(bootstrap.getDemoPassword());
+            List<ServiceCategory> categories = categoryRepository.findAllByOrderByDisplayOrderAscNameAsc();
+            createDemoSeller(bootstrap.getDemoPassword(), categories);
             createDemoBuyer(bootstrap.getDemoPassword());
         }
     }
 
-    private void createDemoSeller(String password) {
+    private void createDemoSeller(String password, List<ServiceCategory> categories) {
+        List<String> catIds = categories.stream().limit(2).map(ServiceCategory::getId).toList();
+        List<String> catNames = categories.stream().limit(2).map(ServiceCategory::getName).toList();
+
         User seller = user("Ananya Rao", "seller@bdsmarketplace.in", "9876543210", password, Role.SELLER);
         seller.setPermissions(EnumSet.copyOf(Permission.defaultsFor(Role.SELLER)));
         seller.setCatalogSyncPending(true);
         userRepository.save(seller);
         seller.setReferenceNo(References.of("SLR", seller.getId()));
+        userRepository.save(seller);
         SellerProfile profile = new SellerProfile();
-        profile.setUser(seller);
+        profile.setUserId(seller.getId());
         profile.setOrganisationName("ABC Business Consulting Pvt Ltd");
         profile.setConstitution(Enums.Constitution.PRIVATE_LIMITED);
         profile.setPan("AAACA1234B");
@@ -72,8 +83,8 @@ public class BootstrapInitializer implements ApplicationRunner {
         profile.setDistrict("Lucknow");
         profile.setPincode("226001");
         profile.setProviderType(Enums.ProviderType.CONSULTANCY_FIRM);
-        profile.setCategoryIds(UserMapper.categoryIdsCsv(List.of(1L, 2L)));
-        profile.setCategoryNames("Business & Management Consultancy,Finance & Credit Facilitation");
+        profile.setCategoryIds(UserMapper.categoryIdsCsv(catIds));
+        profile.setCategoryNames(String.join(",", catNames));
         profile.setExpertise("DPR,Financial Modelling,Project Consultancy,Credit Facilitation");
         profile.setIndustries("Manufacturing,Food Processing,Textiles");
         profile.setYearsExperience(12);
@@ -99,8 +110,9 @@ public class BootstrapInitializer implements ApplicationRunner {
         buyer.setPermissions(EnumSet.copyOf(Permission.defaultsFor(Role.BUYER)));
         userRepository.save(buyer);
         buyer.setReferenceNo(References.of("PUR", buyer.getId()));
+        userRepository.save(buyer);
         PurchaserProfile profile = new PurchaserProfile();
-        profile.setUser(buyer);
+        profile.setUserId(buyer.getId());
         profile.setOrganisationName("Verma Precision Components");
         profile.setConstitution(Enums.Constitution.PROPRIETORSHIP);
         profile.setPurchaserType(Enums.PurchaserType.SMALL);

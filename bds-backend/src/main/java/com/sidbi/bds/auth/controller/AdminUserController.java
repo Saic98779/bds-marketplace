@@ -62,7 +62,7 @@ public class AdminUserController {
 
     @GetMapping("/{userId}")
     @Operation(summary = "Get full user detail including profile, documents and verification history")
-    public ApiResponse<AdminDtos.AdminUserDetail> detail(@PathVariable Long userId) {
+    public ApiResponse<AdminDtos.AdminUserDetail> detail(@PathVariable String userId) {
         return ApiResponse.ok(adminUserService.detail(userId));
     }
 
@@ -92,69 +92,69 @@ public class AdminUserController {
 
     @PostMapping("/{userId}/approve")
     @Operation(summary = "Approve an application and grant privileges")
-    public ApiResponse<AdminDtos.AdminUserDetail> approve(@PathVariable Long userId, @Valid @RequestBody AdminDtos.AdminActionRequest request) {
+    public ApiResponse<AdminDtos.AdminUserDetail> approve(@PathVariable String userId, @Valid @RequestBody AdminDtos.AdminActionRequest request) {
         return ApiResponse.ok("Account approved", adminUserService.approve(userId, request));
     }
 
     @PostMapping("/{userId}/reject")
     @Operation(summary = "Reject an application")
-    public ApiResponse<AdminDtos.AdminUserDetail> reject(@PathVariable Long userId, @Valid @RequestBody RequiredRemarksRequest request) {
+    public ApiResponse<AdminDtos.AdminUserDetail> reject(@PathVariable String userId, @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("Application rejected", adminUserService.reject(userId, request.remarks()));
     }
 
     @PostMapping("/{userId}/request-info")
     @Operation(summary = "Request additional information from the applicant")
-    public ApiResponse<AdminDtos.AdminUserDetail> requestInfo(@PathVariable Long userId, @Valid @RequestBody RequiredRemarksRequest request) {
+    public ApiResponse<AdminDtos.AdminUserDetail> requestInfo(@PathVariable String userId, @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("Additional information requested", adminUserService.requestInfo(userId, request.remarks()));
     }
 
     @PostMapping("/{userId}/suspend")
     @Operation(summary = "Suspend an active account")
-    public ApiResponse<AdminDtos.AdminUserDetail> suspend(@PathVariable Long userId, @Valid @RequestBody RequiredRemarksRequest request) {
+    public ApiResponse<AdminDtos.AdminUserDetail> suspend(@PathVariable String userId, @Valid @RequestBody RequiredRemarksRequest request) {
         return ApiResponse.ok("Account suspended", adminUserService.suspend(userId, request.remarks()));
     }
 
     @PostMapping("/{userId}/activate")
     @Operation(summary = "Activate a suspended, deactivated or rejected account")
-    public ApiResponse<AdminDtos.AdminUserDetail> activate(@PathVariable Long userId, @Valid @RequestBody RemarksRequest request) {
+    public ApiResponse<AdminDtos.AdminUserDetail> activate(@PathVariable String userId, @Valid @RequestBody RemarksRequest request) {
         return ApiResponse.ok("Account activated", adminUserService.activate(userId, request.remarks()));
     }
 
     @PutMapping("/{userId}/permissions")
     @Operation(summary = "Replace the privileges granted to a user")
-    public ApiResponse<AdminDtos.AdminUserDetail> permissions(@PathVariable Long userId, @Valid @RequestBody AdminDtos.PermissionsRequest request) {
+    public ApiResponse<AdminDtos.AdminUserDetail> permissions(@PathVariable String userId, @Valid @RequestBody AdminDtos.PermissionsRequest request) {
         return ApiResponse.ok("Privileges updated", adminUserService.updatePermissions(userId, request.permissions()));
     }
 
     @PostMapping("/{userId}/reset-password")
     @Operation(summary = "Issue a temporary password")
-    public ApiResponse<AdminDtos.CreatedUserResponse> resetPassword(@PathVariable Long userId) {
+    public ApiResponse<AdminDtos.CreatedUserResponse> resetPassword(@PathVariable String userId) {
         return ApiResponse.ok("Temporary password issued", adminUserService.resetPassword(userId));
     }
 
     @PostMapping("/{userId}/unlock")
     @Operation(summary = "Unlock an account locked after failed logins")
-    public ApiResponse<Void> unlock(@PathVariable Long userId) {
+    public ApiResponse<Void> unlock(@PathVariable String userId) {
         adminUserService.unlock(userId);
         return ApiResponse.message("Account unlocked");
     }
 
     @PutMapping("/{userId}/featured")
     @Operation(summary = "Mark a seller as featured on the homepage")
-    public ApiResponse<Void> featured(@PathVariable Long userId, @RequestBody Map<String, Boolean> body) {
+    public ApiResponse<Void> featured(@PathVariable String userId, @RequestBody Map<String, Boolean> body) {
         adminUserService.setFeatured(userId, Boolean.TRUE.equals(body.get("featured")));
         return ApiResponse.message("Featured flag updated");
     }
 
     @GetMapping("/{userId}/documents/{documentId}/download")
     @Operation(summary = "Download a seller verification document")
-    public ResponseEntity<Resource> download(@PathVariable Long userId, @PathVariable Long documentId) {
+    public ResponseEntity<Resource> download(@PathVariable String userId, @PathVariable String documentId) {
         return adminUserService.downloadDocument(userId, documentId);
     }
 
     @PutMapping("/{userId}/documents/{documentId}/verify")
     @Operation(summary = "Mark a seller document as verified or not verified")
-    public ApiResponse<SellerDtos.DocumentResponse> verifyDocument(@PathVariable Long userId, @PathVariable Long documentId,
+    public ApiResponse<SellerDtos.DocumentResponse> verifyDocument(@PathVariable String userId, @PathVariable String documentId,
                                                                    @Valid @RequestBody AdminDtos.DocumentVerifyRequest request) {
         return ApiResponse.ok("Document updated", adminUserService.verifyDocument(userId, documentId, request));
     }

@@ -1,11 +1,11 @@
 package com.sidbi.bds.auth.repository;
 
 import com.sidbi.bds.auth.domain.VerificationRecord;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.List;
 
-public interface VerificationRecordRepository extends JpaRepository<VerificationRecord, Long> {
+public interface VerificationRecordRepository extends MongoRepository<VerificationRecord, String> {
 
-    List<VerificationRecord> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<VerificationRecord> findByUserIdOrderByCreatedAtDesc(String userId);
 }

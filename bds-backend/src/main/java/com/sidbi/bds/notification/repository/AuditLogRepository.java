@@ -1,8 +1,7 @@
 package com.sidbi.bds.notification.repository;
 
 import com.sidbi.bds.notification.domain.AuditLog;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
-public interface AuditLogRepository extends JpaRepository<AuditLog, Long>, JpaSpecificationExecutor<AuditLog> {
+public interface AuditLogRepository extends MongoRepository<AuditLog, String> {
 }

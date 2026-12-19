@@ -12,7 +12,6 @@ import com.sidbi.bds.common.security.AuthUser;
 import com.sidbi.bds.common.security.CurrentUser;
 import com.sidbi.bds.common.security.Permission;
 import com.sidbi.bds.common.util.References;
-import com.sidbi.bds.common.util.Search;
 import com.sidbi.bds.procurement.domain.Engagement;
 import com.sidbi.bds.procurement.domain.ProcEnums;
 import com.sidbi.bds.procurement.domain.ProcEnums.QuotationStatus;
@@ -30,11 +29,13 @@ import com.sidbi.bds.procurement.repository.QuotationRepository;
 import com.sidbi.bds.procurement.repository.QuotationVersionRepository;
 import com.sidbi.bds.procurement.repository.RfqInvitationRepository;
 import com.sidbi.bds.procurement.repository.RfqRepository;
-import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -52,6 +53,8 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -75,12 +78,13 @@ public class QuotationService {
     private final ActorGuard guard;
     private final ProcMapper mapper;
     private final ObjectMapper objectMapper;
+    private final MongoTemplate mongoTemplate;
 
-    public record QuotationFilter(QuotationStatus status, String q, Long sellerId, Long buyerId, Long rfqId) {
+    public record QuotationFilter(QuotationStatus status, String q, String sellerId, String buyerId, String rfqId) {
     }
 
     @Transactional
-    public QuotationDtos.QuotationResponse create(Long rfqId, QuotationDtos.QuotationRequest request) {
+    public QuotationDtos.QuotationResponse create(String rfqId, QuotationDtos.QuotationRequest request) {
         AuthUser seller = guard.sellerActor(Permission.RFQ_RESPOND);
         Rfq rfq = rfqRepository.findById(rfqId).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
         RfqInvitation invitation = invitationRepository.findByRfqIdAndSellerId(rfqId, seller.userId())
@@ -90,7 +94,9 @@ public class QuotationService {
         }
         assertOpen(rfq);
         Quotation quotation = new Quotation();
-        quotation.setRfq(rfq);
+        quotation.setRfqId(rfq.getId());
+        quotation.setRfqNumber(rfq.getRfqNumber());
+        quotation.setRfqTitle(rfq.getTitle());
         quotation.setSellerId(seller.userId());
         quotation.setSellerName(seller.name());
         quotation.setBuyerId(rfq.getBuyerId());
@@ -99,26 +105,30 @@ public class QuotationService {
         apply(quotation, request);
         quotationRepository.save(quotation);
         quotation.setQuotationNumber(References.of("QTN", quotation.getId()));
+        quotationRepository.save(quotation);
         notificationClient.audit("QUOTATION_DRAFTED", "QUOTATION", quotation.getId(), rfq.getRfqNumber());
         if (Boolean.TRUE.equals(request.submit())) {
-            submitInternal(quotation, invitation, request.changeSummary());
+            submitInternal(quotation, rfq, invitation, request.changeSummary());
         }
-        return sellerView(quotation);
+        return sellerView(quotation, rfq);
     }
 
     @Transactional
-    public QuotationDtos.QuotationResponse update(Long id, QuotationDtos.QuotationRequest request) {
+    public QuotationDtos.QuotationResponse update(String id, QuotationDtos.QuotationRequest request) {
         guard.seller(Permission.RFQ_RESPOND);
         Quotation quotation = ownedBySeller(id);
-        Rfq rfq = quotation.getRfq();
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
         if (quotation.getStatus() == QuotationStatus.DRAFT) {
             apply(quotation, request);
             if (Boolean.TRUE.equals(request.submit())) {
                 assertOpen(rfq);
-                submitInternal(quotation, invitationRepository.findByRfqIdAndSellerId(rfq.getId(), quotation.getSellerId()).orElseThrow(),
+                submitInternal(quotation, rfq,
+                        invitationRepository.findByRfqIdAndSellerId(rfq.getId(), quotation.getSellerId()).orElseThrow(),
                         request.changeSummary());
+            } else {
+                quotationRepository.save(quotation);
             }
-            return sellerView(quotation);
+            return sellerView(quotation, rfq);
         }
         if (!REVISABLE.contains(quotation.getStatus())) {
             throw BusinessException.conflict("This quotation can no longer be revised");
@@ -134,28 +144,31 @@ public class QuotationService {
         quotation.setVersionNo(quotation.getVersionNo() + 1);
         quotation.setStatus(clarification ? QuotationStatus.REVISED : QuotationStatus.SUBMITTED);
         quotation.setSubmittedAt(LocalDateTime.now());
-        snapshot(quotation, request.changeSummary());
+        snapshot(quotation, rfq, request.changeSummary());
+        quotationRepository.save(quotation);
         notificationClient.notify(quotation.getBuyerId(), "QUOTATION_REVISED", "QUOTATION", "/buyer/quotations/" + id,
                 Map.of("quotation", quotation.getQuotationNumber(), "rfq", rfq.getRfqNumber(), "seller", nz(quotation.getSellerName()),
                         "version", String.valueOf(quotation.getVersionNo())));
         notificationClient.audit("QUOTATION_REVISED", "QUOTATION", id, "v" + quotation.getVersionNo() + ": " + request.changeSummary());
-        return sellerView(quotation);
+        return sellerView(quotation, rfq);
     }
 
     @Transactional
-    public QuotationDtos.QuotationResponse submit(Long id) {
+    public QuotationDtos.QuotationResponse submit(String id) {
         guard.seller(Permission.RFQ_RESPOND);
         Quotation quotation = ownedBySeller(id);
         if (quotation.getStatus() != QuotationStatus.DRAFT) {
             throw BusinessException.conflict("Quotation has already been submitted");
         }
-        assertOpen(quotation.getRfq());
-        submitInternal(quotation, invitationRepository.findByRfqIdAndSellerId(quotation.getRfq().getId(), quotation.getSellerId()).orElseThrow(), null);
-        return sellerView(quotation);
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
+        assertOpen(rfq);
+        submitInternal(quotation, rfq,
+                invitationRepository.findByRfqIdAndSellerId(rfq.getId(), quotation.getSellerId()).orElseThrow(), null);
+        return sellerView(quotation, rfq);
     }
 
     @Transactional
-    public QuotationDtos.QuotationResponse withdraw(Long id, String reason) {
+    public QuotationDtos.QuotationResponse withdraw(String id, String reason) {
         guard.seller(null);
         Quotation quotation = ownedBySeller(id);
         if (quotation.getStatus() == QuotationStatus.ACCEPTED || quotation.getStatus() == QuotationStatus.WITHDRAWN
@@ -166,27 +179,32 @@ public class QuotationService {
         quotation.setStatus(QuotationStatus.WITHDRAWN);
         quotation.setDecisionRemarks(reason);
         quotation.setDecisionAt(LocalDateTime.now());
+        quotationRepository.save(quotation);
         if (!wasDraft) {
-            notificationClient.notify(quotation.getBuyerId(), "QUOTATION_WITHDRAWN", "QUOTATION", "/buyer/rfqs/" + quotation.getRfq().getId(),
-                    Map.of("quotation", quotation.getQuotationNumber(), "rfq", quotation.getRfq().getRfqNumber(),
+            Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
+            notificationClient.notify(quotation.getBuyerId(), "QUOTATION_WITHDRAWN", "QUOTATION", "/buyer/rfqs/" + rfq.getId(),
+                    Map.of("quotation", quotation.getQuotationNumber(), "rfq", rfq.getRfqNumber(),
                             "seller", nz(quotation.getSellerName()), "reason", nz(reason)));
         }
         notificationClient.audit("QUOTATION_WITHDRAWN", "QUOTATION", id, reason);
-        return sellerView(quotation);
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
+        return sellerView(quotation, rfq);
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<QuotationDtos.QuotationResponse> sellerList(QuotationStatus status, String q, Long rfqId, int page, int size) {
+    public PageResponse<QuotationDtos.QuotationResponse> sellerList(QuotationStatus status, String q, String rfqId, int page, int size) {
         return list(new QuotationFilter(status, q, CurrentUser.scopeId(), null, rfqId), page, size, true);
     }
 
     @Transactional(readOnly = true)
-    public QuotationDtos.QuotationResponse sellerDetail(Long id) {
-        return sellerView(ownedBySeller(id));
+    public QuotationDtos.QuotationResponse sellerDetail(String id) {
+        Quotation quotation = ownedBySeller(id);
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
+        return sellerView(quotation, rfq);
     }
 
     @Transactional(readOnly = true)
-    public List<QuotationDtos.VersionResponse> versions(Long id) {
+    public List<QuotationDtos.VersionResponse> versions(String id) {
         AuthUser user = CurrentUser.get();
         Quotation quotation = quotation(id);
         boolean allowed = (user.isSeller() && quotation.getSellerId().equals(user.userId()))
@@ -202,7 +220,7 @@ public class QuotationService {
     }
 
     @Transactional
-    public RfqDtos.DocumentResponse addAttachment(Long id, String category, MultipartFile file) {
+    public RfqDtos.DocumentResponse addAttachment(String id, String category, MultipartFile file) {
         Quotation quotation = ownedBySeller(id);
         if (quotation.getStatus() != QuotationStatus.DRAFT && quotation.getStatus() != QuotationStatus.CLARIFICATION_REQUESTED) {
             throw BusinessException.conflict("Attachments can be added to draft quotations or in response to a clarification");
@@ -211,7 +229,7 @@ public class QuotationService {
     }
 
     @Transactional(readOnly = true)
-    public ResponseEntity<byte[]> pdf(Long id) {
+    public ResponseEntity<byte[]> pdf(String id) {
         AuthUser user = CurrentUser.get();
         Quotation quotation = quotation(id);
         boolean allowed = (user.isSeller() && quotation.getSellerId().equals(user.userId()))
@@ -220,7 +238,8 @@ public class QuotationService {
         if (!allowed) {
             throw BusinessException.notFound("Quotation not found");
         }
-        byte[] content = pdfService.render(quotation);
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
+        byte[] content = pdfService.render(quotation, rfq);
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
@@ -229,7 +248,7 @@ public class QuotationService {
     }
 
     @Transactional(readOnly = true)
-    public List<QuotationDtos.QuotationResponse> forRfq(Long rfqId) {
+    public List<QuotationDtos.QuotationResponse> forRfq(String rfqId) {
         Rfq rfq = rfqRepository.findById(rfqId).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
         AuthUser user = CurrentUser.get();
         if (user.isBuyer() && !rfq.getBuyerId().equals(user.userId())) {
@@ -239,32 +258,34 @@ public class QuotationService {
             throw BusinessException.forbidden("Providers cannot view other quotations");
         }
         List<Quotation> quotations = quotationRepository.findByRfqIdAndStatusInOrderByTotalAmountAsc(rfqId, QuotationStatus.VISIBLE_TO_BUYER);
-        Map<Long, UserSummary> sellers = guard.summaries(quotations.stream().map(Quotation::getSellerId).toList());
-        return quotations.stream().map(q -> view(q, sellers.get(q.getSellerId()), false)).toList();
+        Map<String, UserSummary> sellers = guard.summaries(quotations.stream().map(Quotation::getSellerId).toList());
+        return quotations.stream().map(q -> view(q, rfq, sellers.get(q.getSellerId()), false)).toList();
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<QuotationDtos.QuotationResponse> buyerList(QuotationStatus status, String q, Long rfqId, int page, int size) {
+    public PageResponse<QuotationDtos.QuotationResponse> buyerList(QuotationStatus status, String q, String rfqId, int page, int size) {
         return list(new QuotationFilter(status, q, null, CurrentUser.scopeId(), rfqId), page, size, false);
     }
 
     @Transactional
-    public QuotationDtos.QuotationResponse buyerDetail(Long id) {
+    public QuotationDtos.QuotationResponse buyerDetail(String id) {
         Quotation quotation = ownedByBuyer(id);
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
         if (quotation.getStatus() == QuotationStatus.SUBMITTED || quotation.getStatus() == QuotationStatus.REVISED) {
             quotation.setStatus(QuotationStatus.UNDER_REVIEW);
-            Rfq rfq = quotation.getRfq();
+            quotationRepository.save(quotation);
             if (rfq.getStatus() == RfqStatus.RESPONSES_RECEIVED || rfq.getStatus() == RfqStatus.PUBLISHED) {
                 if (RfqService.deadlinePassed(rfq)) {
                     rfq.setStatus(RfqStatus.UNDER_EVALUATION);
+                    rfqRepository.save(rfq);
                 }
             }
         }
-        return view(quotation, safeSummary(quotation.getSellerId()), false);
+        return view(quotation, rfq, safeSummary(quotation.getSellerId()), false);
     }
 
     @Transactional
-    public QuotationDtos.QuotationResponse shortlist(Long id, boolean shortlisted) {
+    public QuotationDtos.QuotationResponse shortlist(String id, boolean shortlisted) {
         guard.buyer(Permission.QUOTATION_EVALUATE);
         Quotation quotation = ownedByBuyer(id);
         if (!QuotationStatus.LIVE.contains(quotation.getStatus())) {
@@ -272,16 +293,18 @@ public class QuotationService {
         }
         quotation.setShortlisted(shortlisted);
         quotation.setStatus(shortlisted ? QuotationStatus.SHORTLISTED : QuotationStatus.UNDER_REVIEW);
+        quotationRepository.save(quotation);
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
         if (shortlisted) {
             notificationClient.notify(quotation.getSellerId(), "QUOTATION_SHORTLISTED", "QUOTATION", "/seller/quotations/" + id,
-                    Map.of("quotation", quotation.getQuotationNumber(), "rfq", quotation.getRfq().getRfqNumber(), "title", quotation.getRfq().getTitle()));
+                    Map.of("quotation", quotation.getQuotationNumber(), "rfq", rfq.getRfqNumber(), "title", rfq.getTitle()));
         }
         notificationClient.audit(shortlisted ? "QUOTATION_SHORTLISTED" : "QUOTATION_UNSHORTLISTED", "QUOTATION", id, null);
-        return view(quotation, safeSummary(quotation.getSellerId()), false);
+        return view(quotation, rfq, safeSummary(quotation.getSellerId()), false);
     }
 
     @Transactional
-    public QuotationDtos.QuotationResponse reject(Long id, String remarks) {
+    public QuotationDtos.QuotationResponse reject(String id, String remarks) {
         guard.buyer(Permission.QUOTATION_EVALUATE);
         Quotation quotation = ownedByBuyer(id);
         if (!QuotationStatus.LIVE.contains(quotation.getStatus())) {
@@ -291,33 +314,37 @@ public class QuotationService {
         quotation.setShortlisted(false);
         quotation.setDecisionAt(LocalDateTime.now());
         quotation.setDecisionRemarks(remarks);
+        quotationRepository.save(quotation);
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
         notificationClient.notify(quotation.getSellerId(), "QUOTATION_REJECTED", "QUOTATION", "/seller/quotations/" + id,
-                Map.of("quotation", quotation.getQuotationNumber(), "rfq", quotation.getRfq().getRfqNumber(),
-                        "title", quotation.getRfq().getTitle(), "remarks", nz(remarks)));
+                Map.of("quotation", quotation.getQuotationNumber(), "rfq", rfq.getRfqNumber(),
+                        "title", rfq.getTitle(), "remarks", nz(remarks)));
         notificationClient.audit("QUOTATION_REJECTED", "QUOTATION", id, remarks);
-        return view(quotation, safeSummary(quotation.getSellerId()), false);
+        return view(quotation, rfq, safeSummary(quotation.getSellerId()), false);
     }
 
     @Transactional
-    public QuotationDtos.QuotationResponse requestClarification(Long id, QuotationDtos.ClarificationRequest request) {
+    public QuotationDtos.QuotationResponse requestClarification(String id, QuotationDtos.ClarificationRequest request) {
         AuthUser buyer = guard.buyer(Permission.QUOTATION_EVALUATE);
         Quotation quotation = ownedByBuyer(id);
         if (!QuotationStatus.LIVE.contains(quotation.getStatus())) {
             throw BusinessException.conflict("Clarification can be requested only for active quotations");
         }
         quotation.setStatus(QuotationStatus.CLARIFICATION_REQUESTED);
+        quotationRepository.save(quotation);
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
         queryService.openContextTicket(ProcEnums.ContextType.QUOTATION, quotation.getId(), quotation.getQuotationNumber(),
-                quotation.getRfq().getId(), null, quotation.getSellerId(), quotation.getSellerName(), quotation.getBuyerId(),
-                quotation.getRfq().getBuyerName(), buyer, request.subject(), request.message(), ProcEnums.Priority.MEDIUM);
+                quotation.getRfqId(), null, quotation.getSellerId(), quotation.getSellerName(), quotation.getBuyerId(),
+                rfq.getBuyerName(), buyer, request.subject(), request.message(), ProcEnums.Priority.MEDIUM);
         notificationClient.audit("QUOTATION_CLARIFICATION_REQUESTED", "QUOTATION", id, request.subject());
-        return view(quotation, safeSummary(quotation.getSellerId()), false);
+        return view(quotation, rfq, safeSummary(quotation.getSellerId()), false);
     }
 
     @Transactional
-    public EngagementDtos.EngagementDetail accept(Long id, QuotationDtos.AcceptRequest request) {
+    public EngagementDtos.EngagementDetail accept(String id, QuotationDtos.AcceptRequest request) {
         AuthUser buyer = guard.buyer(Permission.QUOTATION_EVALUATE);
         Quotation quotation = ownedByBuyer(id);
-        Rfq rfq = quotation.getRfq();
+        Rfq rfq = rfqRepository.findById(quotation.getRfqId()).orElseThrow(() -> BusinessException.notFound("RFQ not found"));
         if (!ACCEPTABLE.contains(quotation.getStatus())) {
             throw BusinessException.conflict("This quotation cannot be accepted in its current status");
         }
@@ -335,10 +362,13 @@ public class QuotationService {
         quotation.setStatus(QuotationStatus.ACCEPTED);
         quotation.setDecisionAt(now);
         quotation.setDecisionRemarks(request.remarks());
+        quotationRepository.save(quotation);
         rfq.setStatus(RfqStatus.PROVIDER_SELECTED);
         rfq.setSelectedQuotationId(quotation.getId());
         rfq.setStatusRemarks(request.remarks());
-        List<Long> others = new ArrayList<>();
+        rfqRepository.save(rfq);
+        List<String> otherSellerIds = new ArrayList<>();
+        List<Quotation> toReject = new ArrayList<>();
         for (Quotation other : quotationRepository.findByRfqIdAndStatusIn(rfq.getId(), QuotationStatus.LIVE)) {
             if (!other.getId().equals(quotation.getId())) {
                 other.setStatus(QuotationStatus.REJECTED);
@@ -347,17 +377,19 @@ public class QuotationService {
                 other.setDecisionRemarks(other.getSellerId().equals(quotation.getSellerId())
                         ? "Another of your quotations has been selected for this requirement"
                         : "Another provider has been selected for this requirement");
-                if (!other.getSellerId().equals(quotation.getSellerId()) && !others.contains(other.getSellerId())) {
-                    others.add(other.getSellerId());
+                toReject.add(other);
+                if (!other.getSellerId().equals(quotation.getSellerId()) && !otherSellerIds.contains(other.getSellerId())) {
+                    otherSellerIds.add(other.getSellerId());
                 }
             }
         }
+        quotationRepository.saveAll(toReject);
         Engagement engagement = engagementService.createFromSelection(quotation, buyer, request);
         notificationClient.notify(quotation.getSellerId(), "QUOTATION_ACCEPTED", "QUOTATION", "/seller/engagements/" + engagement.getId(),
                 Map.of("quotation", quotation.getQuotationNumber(), "rfq", rfq.getRfqNumber(), "title", rfq.getTitle(),
                         "engagement", engagement.getEngagementNumber(), "buyer", nz(rfq.getBuyerName())));
-        if (!others.isEmpty()) {
-            notificationClient.notify(NotificationRequest.to(others, "QUOTATION_REJECTED", "QUOTATION",
+        if (!otherSellerIds.isEmpty()) {
+            notificationClient.notify(NotificationRequest.to(otherSellerIds, "QUOTATION_REJECTED", "QUOTATION",
                     "/seller/quotations", Map.of("rfq", rfq.getRfqNumber(), "title", rfq.getTitle(), "quotation", "",
                             "remarks", "Another provider has been selected for this requirement")));
         }
@@ -372,59 +404,65 @@ public class QuotationService {
     }
 
     @Transactional(readOnly = true)
-    public QuotationDtos.QuotationResponse adminDetail(Long id) {
+    public QuotationDtos.QuotationResponse adminDetail(String id) {
         guard.admin(Permission.RFQ_MONITOR);
         Quotation quotation = quotation(id);
         if (quotation.getStatus() == QuotationStatus.DRAFT) {
             throw BusinessException.notFound("Quotation not found");
         }
-        return view(quotation, safeSummary(quotation.getSellerId()), false);
+        return view(quotation, null, safeSummary(quotation.getSellerId()), false);
     }
 
     private PageResponse<QuotationDtos.QuotationResponse> list(QuotationFilter filter, int page, int size, boolean sellerView) {
-        Specification<Quotation> spec = (root, query, cb) -> {
-            List<Predicate> predicates = new ArrayList<>();
-            if (filter.status() != null) {
-                predicates.add(cb.equal(root.get("status"), filter.status()));
-            }
-            if (filter.sellerId() != null) {
-                predicates.add(cb.equal(root.get("sellerId"), filter.sellerId()));
-            }
-            if (filter.buyerId() != null) {
-                predicates.add(cb.equal(root.get("buyerId"), filter.buyerId()));
-            }
-            if (!sellerView) {
-                predicates.add(cb.notEqual(root.get("status"), QuotationStatus.DRAFT));
-                predicates.add(cb.notEqual(root.get("status"), QuotationStatus.WITHDRAWN));
-            }
-            if (filter.rfqId() != null) {
-                predicates.add(cb.equal(root.get("rfq").get("id"), filter.rfqId()));
-            }
-            if (filter.q() != null && !filter.q().isBlank()) {
-                String like = Search.contains(filter.q());
-                predicates.add(cb.or(cb.like(cb.lower(root.get("quotationNumber")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("sellerName")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("rfq").get("title")), like, Search.ESCAPE),
-                        cb.like(cb.lower(root.get("rfq").get("rfqNumber")), like, Search.ESCAPE)));
-            }
-            return cb.and(predicates.toArray(Predicate[]::new));
-        };
-        Page<Quotation> result = quotationRepository.findAll(spec, PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "updatedAt")));
-        Map<Long, UserSummary> sellers = sellerView ? Map.of() : guard.summaries(result.getContent().stream().map(Quotation::getSellerId).toList());
-        return PageResponse.of(result, q -> sellerView ? sellerViewLight(q) : view(q, sellers.get(q.getSellerId()), false));
+        var pageable = PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "updatedAt"));
+        List<Criteria> parts = new ArrayList<>();
+        if (filter.status() != null) {
+            parts.add(Criteria.where("status").is(filter.status()));
+        }
+        if (filter.sellerId() != null) {
+            parts.add(Criteria.where("sellerId").is(filter.sellerId()));
+        }
+        if (filter.buyerId() != null) {
+            parts.add(Criteria.where("buyerId").is(filter.buyerId()));
+        }
+        if (!sellerView) {
+            parts.add(Criteria.where("status").nin(QuotationStatus.DRAFT, QuotationStatus.WITHDRAWN));
+        }
+        if (filter.rfqId() != null) {
+            parts.add(Criteria.where("rfqId").is(filter.rfqId()));
+        }
+        if (filter.q() != null && !filter.q().isBlank()) {
+            String regex = ".*" + Pattern.quote(filter.q().trim()) + ".*";
+            parts.add(new Criteria().orOperator(
+                    Criteria.where("quotationNumber").regex(regex, "i"),
+                    Criteria.where("sellerName").regex(regex, "i"),
+                    Criteria.where("rfqTitle").regex(regex, "i"),
+                    Criteria.where("rfqNumber").regex(regex, "i")
+            ));
+        }
+        Criteria criteria = parts.isEmpty() ? new Criteria() : new Criteria().andOperator(parts);
+        Query query = new Query(criteria);
+        long total = mongoTemplate.count(query, Quotation.class);
+        List<Quotation> content = mongoTemplate.find(query.with(pageable), Quotation.class);
+        Page<Quotation> result = new PageImpl<>(content, pageable, total);
+        Map<String, UserSummary> sellers = sellerView ? Map.of()
+                : guard.summaries(content.stream().map(Quotation::getSellerId).toList());
+        return PageResponse.of(result, q -> sellerView ? sellerViewLight(q) : view(q, null, sellers.get(q.getSellerId()), false));
     }
 
-    private void submitInternal(Quotation quotation, RfqInvitation invitation, String changeSummary) {
+    private void submitInternal(Quotation quotation, Rfq rfq, RfqInvitation invitation, String changeSummary) {
         validateForSubmission(quotation);
-        Rfq rfq = quotation.getRfq();
         quotation.setStatus(QuotationStatus.SUBMITTED);
         quotation.setVersionNo(1);
         quotation.setSubmittedAt(LocalDateTime.now());
-        snapshot(quotation, changeSummary == null || changeSummary.isBlank() ? "Initial submission" : changeSummary);
+        snapshot(quotation, rfq, changeSummary == null || changeSummary.isBlank() ? "Initial submission" : changeSummary);
         invitation.setStatus(ProcEnums.InvitationStatus.RESPONDED);
         invitation.setRespondedAt(LocalDateTime.now());
+        invitationRepository.save(invitation);
+        quotationRepository.save(quotation);
         if (rfq.getStatus() == RfqStatus.PUBLISHED) {
             rfq.setStatus(RfqStatus.RESPONSES_RECEIVED);
+            rfqRepository.save(rfq);
         }
         notificationClient.notify(rfq.getBuyerId(), "QUOTATION_RECEIVED", "QUOTATION", "/buyer/rfqs/" + rfq.getId(),
                 Map.of("quotation", quotation.getQuotationNumber(), "rfq", rfq.getRfqNumber(), "title", rfq.getTitle(),
@@ -471,7 +509,7 @@ public class QuotationService {
             int order = 0;
             for (QuotationDtos.ItemRequest i : request.items()) {
                 QuotationItem item = new QuotationItem();
-                item.setQuotation(quotation);
+                item.setId(UUID.randomUUID().toString());
                 item.setDescription(i.description());
                 item.setQuantity(i.quantity());
                 item.setUnit(i.unit());
@@ -494,7 +532,7 @@ public class QuotationService {
         quotation.setTotalAmount(professionalFee.add(tax).add(other));
     }
 
-    private void snapshot(Quotation quotation, String summary) {
+    private void snapshot(Quotation quotation, Rfq rfq, String summary) {
         QuotationVersion version = new QuotationVersion();
         version.setQuotationId(quotation.getId());
         version.setVersionNo(quotation.getVersionNo());
@@ -502,41 +540,41 @@ public class QuotationService {
         version.setChangeSummary(summary);
         version.setCreatedBy(CurrentUser.id());
         try {
-            version.setSnapshot(objectMapper.writeValueAsString(mapper.quotation(quotation, null, List.of(), false, null)));
+            version.setSnapshot(objectMapper.writeValueAsString(mapper.quotation(quotation, rfq, null, List.of(), false, null)));
         } catch (JsonProcessingException ex) {
             version.setSnapshot("{}");
         }
         versionRepository.save(version);
     }
 
-    private QuotationDtos.QuotationResponse sellerView(Quotation q) {
+    private QuotationDtos.QuotationResponse sellerView(Quotation q, Rfq rfq) {
         boolean editable = q.getStatus() == QuotationStatus.DRAFT
                 || (REVISABLE.contains(q.getStatus()) && (q.getStatus() == QuotationStatus.CLARIFICATION_REQUESTED
-                || (!RfqService.deadlinePassed(q.getRfq()) && RfqStatus.EVALUABLE.contains(q.getRfq().getStatus()))));
-        Long engagementId = q.getStatus() == QuotationStatus.ACCEPTED
+                || (rfq != null && !RfqService.deadlinePassed(rfq) && RfqStatus.EVALUABLE.contains(rfq.getStatus()))));
+        String engagementId = q.getStatus() == QuotationStatus.ACCEPTED
                 ? engagementRepository.findByQuotationId(q.getId()).map(Engagement::getId).orElse(null) : null;
-        return mapper.quotation(q, null, documentService.list(ProcEnums.OwnerType.QUOTATION, q.getId()), editable, engagementId);
+        return mapper.quotation(q, rfq, null, documentService.list(ProcEnums.OwnerType.QUOTATION, q.getId()), editable, engagementId);
     }
 
     private QuotationDtos.QuotationResponse sellerViewLight(Quotation q) {
-        return mapper.quotation(q, null, List.of(), q.getStatus() == QuotationStatus.DRAFT, null);
+        return mapper.quotation(q, null, null, List.of(), q.getStatus() == QuotationStatus.DRAFT, null);
     }
 
-    private QuotationDtos.QuotationResponse view(Quotation q, UserSummary seller, boolean editable) {
-        Long engagementId = q.getStatus() == QuotationStatus.ACCEPTED
+    private QuotationDtos.QuotationResponse view(Quotation q, Rfq rfq, UserSummary seller, boolean editable) {
+        String engagementId = q.getStatus() == QuotationStatus.ACCEPTED
                 ? engagementRepository.findByQuotationId(q.getId()).map(Engagement::getId).orElse(null) : null;
-        return mapper.quotation(q, seller, documentService.list(ProcEnums.OwnerType.QUOTATION, q.getId()), editable, engagementId);
+        return mapper.quotation(q, rfq, seller, documentService.list(ProcEnums.OwnerType.QUOTATION, q.getId()), editable, engagementId);
     }
 
-    private UserSummary safeSummary(Long sellerId) {
+    private UserSummary safeSummary(String sellerId) {
         return guard.summaries(List.of(sellerId)).get(sellerId);
     }
 
-    Quotation quotation(Long id) {
+    Quotation quotation(String id) {
         return quotationRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Quotation not found"));
     }
 
-    private Quotation ownedBySeller(Long id) {
+    private Quotation ownedBySeller(String id) {
         Quotation quotation = quotation(id);
         if (!CurrentUser.owns(quotation.getSellerId())) {
             throw BusinessException.notFound("Quotation not found");
@@ -544,7 +582,7 @@ public class QuotationService {
         return quotation;
     }
 
-    private Quotation ownedByBuyer(Long id) {
+    private Quotation ownedByBuyer(String id) {
         Quotation quotation = quotation(id);
         if (!CurrentUser.owns(quotation.getBuyerId()) || quotation.getStatus() == QuotationStatus.DRAFT
                 || quotation.getStatus() == QuotationStatus.WITHDRAWN) {

@@ -1,18 +1,13 @@
 package com.sidbi.bds.procurement.repository;
 
 import com.sidbi.bds.procurement.domain.EvaluationScore;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.List;
 
-public interface EvaluationScoreRepository extends JpaRepository<EvaluationScore, Long> {
+public interface EvaluationScoreRepository extends MongoRepository<EvaluationScore, String> {
 
-    List<EvaluationScore> findByRfqId(Long rfqId);
+    List<EvaluationScore> findByRfqId(String rfqId);
 
-    @Modifying
-    @Query("delete from EvaluationScore s where s.rfqId = :rfqId")
-    void deleteByRfq(@Param("rfqId") Long rfqId);
+    void deleteByRfqId(String rfqId);
 }

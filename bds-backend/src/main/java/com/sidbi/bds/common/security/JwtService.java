@@ -69,7 +69,7 @@ public class JwtService {
                 collection.forEach(p -> perms.add(String.valueOf(p)));
             }
             return Optional.of(new AuthUser(
-                    Long.valueOf(claims.getSubject()),
+                    claims.getSubject(),
                     claims.get("name", String.class),
                     Role.valueOf(claims.get("role", String.class)),
                     claims.get("status", String.class),

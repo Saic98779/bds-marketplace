@@ -21,7 +21,7 @@ public class ServiceAttachmentController {
 
     @GetMapping("/{listingId}/attachments/{attachmentId}/download")
     @Operation(summary = "Download a listing attachment")
-    public ResponseEntity<Resource> download(@PathVariable Long listingId, @PathVariable Long attachmentId) {
+    public ResponseEntity<Resource> download(@PathVariable String listingId, @PathVariable String attachmentId) {
         return listingService.downloadAttachment(listingId, attachmentId);
     }
 }

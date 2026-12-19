@@ -1,14 +1,14 @@
 package com.sidbi.bds.common.client.dto;
 
 public record ListingSummary(
-        Long id,
+        String id,
         String referenceNo,
         String title,
-        Long sellerId,
+        String sellerId,
         String sellerName,
-        Long categoryId,
+        String categoryId,
         String categoryName,
-        Long subcategoryId,
+        String subcategoryId,
         String subcategoryName,
         String deliveryMode,
         String status,

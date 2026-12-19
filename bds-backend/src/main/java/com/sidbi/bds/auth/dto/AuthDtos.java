@@ -84,7 +84,7 @@ public final class AuthDtos {
     }
 
     public record MeResponse(
-            Long id,
+            String id,
             String fullName,
             String email,
             String mobile,
@@ -101,7 +101,7 @@ public final class AuthDtos {
     ) {
     }
 
-    public record RegistrationResponse(Long userId, String referenceNo, Enums.UserStatus status, String message) {
+    public record RegistrationResponse(String userId, String referenceNo, Enums.UserStatus status, String message) {
     }
 
     public record MetaResponse(

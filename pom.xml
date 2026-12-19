@@ -27,7 +27,6 @@
         <springdoc.version>2.6.0</springdoc.version>
         <poi.version>5.3.0</poi.version>
         <openpdf.version>2.0.2</openpdf.version>
-        <oracle.jdbc.version>23.2.0.0</oracle.jdbc.version>
     </properties>
 
     <dependencyManagement>
@@ -61,11 +60,6 @@
                 <groupId>com.github.librepdf</groupId>
                 <artifactId>openpdf</artifactId>
                 <version>${openpdf.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.oracle.database.jdbc</groupId>
-                <artifactId>ojdbc11</artifactId>
-                <version>${oracle.jdbc.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

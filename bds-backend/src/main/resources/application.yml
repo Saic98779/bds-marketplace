@@ -8,28 +8,12 @@ spring:
   application:
     name: bds-backend
   config:
-    # Git-ignored developer overrides, e.g. the server DB over an SSH tunnel; absent on the server
+    # Git-ignored developer overrides, e.g. local MongoDB or secrets; absent on the server
     import: optional:classpath:application-local.yml
-  datasource:
-    url: ${DB_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
-    username: ${DB_USERNAME:bds}
-    password: ${DB_PASSWORD:Bds#2026}
-    driver-class-name: ${DB_DRIVER:oracle.jdbc.OracleDriver}
-    hikari:
-      maximum-pool-size: ${DB_POOL_SIZE:20}
-      minimum-idle: 2
-      connection-timeout: 20000
-  jpa:
-    open-in-view: false
-    hibernate:
-      ddl-auto: ${JPA_DDL_AUTO:update}
-    properties:
-      hibernate:
-        jdbc:
-          time_zone: Asia/Kolkata
-          batch_size: 50
-        order_inserts: true
-        order_updates: true
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb+srv://saichaitanya550_db_user:IaDmgX55XJ5STsOd@bds.zczyuen.mongodb.net/bds?retryWrites=true&w=majority}
+      auto-index-creation: true
   servlet:
     multipart:
       max-file-size: 5MB

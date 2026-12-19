@@ -2,18 +2,12 @@ package com.sidbi.bds.auth.repository;
 
 import com.sidbi.bds.auth.domain.Enums;
 import com.sidbi.bds.auth.domain.User;
-import com.sidbi.bds.common.security.Permission;
 import com.sidbi.bds.common.security.Role;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
-import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
 
-public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificationExecutor<User> {
+public interface UserRepository extends MongoRepository<User, String> {
 
     Optional<User> findByEmailHash(String emailHash);
 
@@ -29,14 +23,7 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
 
     long countByRoleAndStatus(Role role, Enums.UserStatus status);
 
-    List<User> findByCatalogSyncPendingTrue();
+    java.util.List<User> findByCatalogSyncPendingTrue();
 
-    @Query("select u.id from User u join u.permissions p where p = :permission and u.status = com.sidbi.bds.auth.domain.Enums.UserStatus.ACTIVE")
-    List<Long> findActiveIdsWithPermission(@Param("permission") Permission permission);
-
-    @Query("select u.role, u.status, count(u) from User u group by u.role, u.status")
-    List<Object[]> countByRoleAndStatus();
-
-    @Query("select u from User u where u.role = :role and u.createdAt >= :from")
-    List<User> findRegisteredSince(@Param("role") Role role, @Param("from") LocalDateTime from);
+    java.util.List<User> findByRoleAndCreatedAtAfter(Role role, java.time.LocalDateTime since);
 }

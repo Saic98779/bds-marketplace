@@ -15,8 +15,8 @@ public final class QueryDtos {
 
     public record CreateTicketRequest(
             @NotNull ProcEnums.ContextType contextType,
-            Long contextId,
-            Long counterpartyId,
+            String contextId,
+            String counterpartyId,
             @NotBlank @Size(max = 250) String subject,
             @NotBlank @Size(max = 4000) String description,
             ProcEnums.Priority priority
@@ -25,7 +25,7 @@ public final class QueryDtos {
 
     public record GrievanceRequest(
             ProcEnums.ContextType contextType,
-            Long contextId,
+            String contextId,
             @NotBlank @Size(max = 250) String subject,
             @NotBlank @Size(max = 4000) String description,
             ProcEnums.Priority priority
@@ -38,20 +38,20 @@ public final class QueryDtos {
     public record StatusRequest(@Size(max = 1000) String remarks) {
     }
 
-    public record MessageResponse(Long id, Long senderId, String senderRole, String senderName, String body, boolean systemGenerated,
+    public record MessageResponse(String id, String senderId, String senderRole, String senderName, String body, boolean systemGenerated,
                                   LocalDateTime createdAt) {
     }
 
     public record TicketSummary(
-            Long id,
+            String id,
             String ticketNumber,
             ProcEnums.TicketType ticketType,
             ProcEnums.ContextType contextType,
-            Long contextId,
+            String contextId,
             String contextReference,
-            Long sellerId,
+            String sellerId,
             String sellerName,
-            Long buyerId,
+            String buyerId,
             String buyerName,
             String raisedByRole,
             String raisedByName,

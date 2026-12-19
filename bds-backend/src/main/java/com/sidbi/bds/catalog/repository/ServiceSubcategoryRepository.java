@@ -1,11 +1,16 @@
 package com.sidbi.bds.catalog.repository;
 
 import com.sidbi.bds.catalog.domain.ServiceSubcategory;
-import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.mongodb.repository.MongoRepository;
 
+import java.util.List;
 import java.util.Optional;
 
-public interface ServiceSubcategoryRepository extends JpaRepository<ServiceSubcategory, Long> {
+public interface ServiceSubcategoryRepository extends MongoRepository<ServiceSubcategory, String> {
 
-    Optional<ServiceSubcategory> findByIdAndCategoryId(Long id, Long categoryId);
+    Optional<ServiceSubcategory> findByIdAndCategoryId(String id, String categoryId);
+
+    List<ServiceSubcategory> findByCategoryIdOrderByDisplayOrderAscNameAsc(String categoryId);
+
+    List<ServiceSubcategory> findByCategoryIdInOrderByDisplayOrderAsc(java.util.Collection<String> categoryIds);
 }

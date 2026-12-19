@@ -15,13 +15,18 @@ import com.sidbi.bds.procurement.domain.FeedbackQuestion;
 import com.sidbi.bds.procurement.domain.ProcEnums;
 import com.sidbi.bds.procurement.domain.Review;
 import com.sidbi.bds.procurement.dto.FeedbackDtos;
+import com.sidbi.bds.procurement.repository.EngagementRepository;
 import com.sidbi.bds.procurement.repository.FeedbackQuestionRepository;
 import com.sidbi.bds.procurement.repository.ReviewRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import org.bson.Document;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,12 +40,14 @@ public class FeedbackService {
 
     private final FeedbackQuestionRepository questionRepository;
     private final ReviewRepository reviewRepository;
+    private final EngagementRepository engagementRepository;
     private final EngagementService engagementService;
     private final IdentityClient identityClient;
     private final CatalogClient catalogClient;
     private final NotificationClient notificationClient;
     private final ActorGuard guard;
     private final ProcMapper mapper;
+    private final MongoTemplate mongoTemplate;
 
     @Transactional(readOnly = true)
     public List<FeedbackDtos.QuestionResponse> activeQuestions() {
@@ -64,16 +71,17 @@ public class FeedbackService {
     }
 
     @Transactional
-    public FeedbackDtos.QuestionResponse updateQuestion(Long id, FeedbackDtos.QuestionRequest request) {
+    public FeedbackDtos.QuestionResponse updateQuestion(String id, FeedbackDtos.QuestionRequest request) {
         guard.admin(Permission.FEEDBACK_MANAGE);
         FeedbackQuestion question = questionRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Question not found"));
         apply(question, request);
+        questionRepository.save(question);
         notificationClient.audit("FEEDBACK_QUESTION_UPDATED", "FEEDBACK_QUESTION", id, question.getQuestionText());
         return mapper.question(question);
     }
 
     @Transactional
-    public FeedbackDtos.ReviewResponse submit(Long engagementId, FeedbackDtos.FeedbackRequest request) {
+    public FeedbackDtos.ReviewResponse submit(String engagementId, FeedbackDtos.FeedbackRequest request) {
         guard.buyer(Permission.FEEDBACK_SUBMIT);
         Engagement engagement = engagementService.ownedByBuyer(engagementId);
         if (engagement.getStatus() != ProcEnums.EngagementStatus.COMPLETED || !Boolean.TRUE.equals(engagement.getDeliveryConfirmed())) {
@@ -83,7 +91,7 @@ public class FeedbackService {
             throw BusinessException.conflict("Feedback has already been submitted for this engagement");
         }
         List<FeedbackQuestion> questions = questionRepository.findByActiveTrueOrderByDisplayOrderAsc();
-        Map<Long, FeedbackDtos.AnswerRequest> answers = request.answers() == null ? Map.of()
+        Map<String, FeedbackDtos.AnswerRequest> answers = request.answers() == null ? Map.of()
                 : request.answers().stream().collect(Collectors.toMap(FeedbackDtos.AnswerRequest::questionId, Function.identity(), (a, b) -> b));
         Review review = new Review();
         review.setEngagementId(engagementId);
@@ -111,7 +119,6 @@ public class FeedbackService {
                 continue;
             }
             FeedbackAnswer entity = new FeedbackAnswer();
-            entity.setReview(review);
             entity.setQuestionId(question.getId());
             entity.setQuestionText(question.getQuestionText());
             entity.setQuestionType(question.getQuestionType());
@@ -122,6 +129,7 @@ public class FeedbackService {
         }
         reviewRepository.save(review);
         engagement.setFeedbackSubmitted(true);
+        engagementRepository.save(engagement);
         syncRating(engagement.getSellerId());
         notificationClient.notify(engagement.getSellerId(), "FEEDBACK_RECEIVED", "FEEDBACK", "/seller/reviews",
                 Map.of("engagement", engagement.getEngagementNumber(), "title", engagement.getTitle(), "rating", String.valueOf(request.rating()),
@@ -132,7 +140,7 @@ public class FeedbackService {
 
     @Transactional(readOnly = true)
     public PageResponse<FeedbackDtos.ReviewResponse> sellerReviews(int page, int size) {
-        Long sellerId = CurrentUser.scopeId();
+        String sellerId = CurrentUser.scopeId();
         Page<Review> result = sellerId == null
                 ? reviewRepository.findAll(PageRequestFactory.newestFirst(page, size))
                 : reviewRepository.findBySellerId(sellerId, PageRequestFactory.newestFirst(page, size));
@@ -140,48 +148,55 @@ public class FeedbackService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<FeedbackDtos.ReviewResponse> publicReviews(Long sellerId, int page, int size) {
+    public PageResponse<FeedbackDtos.ReviewResponse> publicReviews(String sellerId, int page, int size) {
         Page<Review> result = reviewRepository.findBySellerIdAndVisibleTrue(sellerId, PageRequestFactory.newestFirst(page, size));
         return PageResponse.of(result, r -> mapper.review(r, false));
     }
 
     @Transactional(readOnly = true)
-    public FeedbackDtos.RatingSummary summary(Long sellerId) {
-        Object[] aggregate = reviewRepository.aggregate(sellerId).getFirst();
+    public FeedbackDtos.RatingSummary summary(String sellerId) {
+        var matchStage = Aggregation.match(org.springframework.data.mongodb.core.query.Criteria.where("sellerId").is(sellerId).and("visible").is(true));
+        var agg = Aggregation.newAggregation(matchStage,
+                Aggregation.group().avg("rating").as("avg").count().as("cnt"));
+        Document aggDoc = mongoTemplate.aggregate(agg, Review.class, Document.class).getUniqueMappedResult();
+        double average = aggDoc != null && aggDoc.get("avg") != null
+                ? Math.round(((Number) aggDoc.get("avg")).doubleValue() * 10.0) / 10.0 : 0.0;
+        long count = aggDoc != null && aggDoc.get("cnt") != null ? ((Number) aggDoc.get("cnt")).longValue() : 0L;
+
+        var distAgg = Aggregation.newAggregation(matchStage,
+                Aggregation.group("rating").count().as("count"));
         Map<Integer, Long> distribution = new LinkedHashMap<>();
         for (int i = 5; i >= 1; i--) {
             distribution.put(i, 0L);
         }
-        for (Object[] row : reviewRepository.distribution(sellerId)) {
-            distribution.put(((Number) row[0]).intValue(), ((Number) row[1]).longValue());
+        for (Document row : mongoTemplate.aggregate(distAgg, Review.class, Document.class).getMappedResults()) {
+            distribution.put(((Number) row.get("_id")).intValue(), ((Number) row.get("count")).longValue());
         }
-        double average = Math.round(((Number) aggregate[0]).doubleValue() * 10.0) / 10.0;
-        return new FeedbackDtos.RatingSummary(sellerId, average, ((Number) aggregate[1]).longValue(), distribution);
+        return new FeedbackDtos.RatingSummary(sellerId, average, count, distribution);
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<FeedbackDtos.ReviewResponse> adminReviews(Long sellerId, int page, int size) {
+    public PageResponse<FeedbackDtos.ReviewResponse> adminReviews(String sellerId, int page, int size) {
         guard.admin(Permission.FEEDBACK_MANAGE);
         Page<Review> result = sellerId == null
-                ? reviewRepository.findAllReviews(PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt")))
+                ? reviewRepository.findAll(PageRequestFactory.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt")))
                 : reviewRepository.findBySellerId(sellerId, PageRequestFactory.newestFirst(page, size));
         return PageResponse.of(result, r -> mapper.review(r, true));
     }
 
     @Transactional
-    public FeedbackDtos.ReviewResponse setVisibility(Long id, FeedbackDtos.VisibilityRequest request) {
+    public FeedbackDtos.ReviewResponse setVisibility(String id, FeedbackDtos.VisibilityRequest request) {
         guard.admin(Permission.FEEDBACK_MANAGE);
-        Review review = reviewRepository.findWithAnswersById(id).orElseThrow(() -> BusinessException.notFound("Review not found"));
+        Review review = reviewRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Review not found"));
         review.setVisible(request.visible());
         review.setModerationRemarks(request.remarks());
-        reviewRepository.flush();
+        reviewRepository.save(review);
         syncRating(review.getSellerId());
         notificationClient.audit(request.visible() ? "REVIEW_SHOWN" : "REVIEW_HIDDEN", "REVIEW", id, request.remarks());
         return mapper.review(review, true);
     }
 
-    private void syncRating(Long sellerId) {
-        reviewRepository.flush();
+    private void syncRating(String sellerId) {
         FeedbackDtos.RatingSummary summary = summary(sellerId);
         RatingUpdate update = new RatingUpdate(summary.average(), (int) summary.count());
         try {
