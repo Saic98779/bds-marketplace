@@ -12,7 +12,7 @@ spring:
     import: optional:classpath:application-local.yml
   data:
     mongodb:
-      uri: ${MONGODB_URI}
+      uri: ${MONGODB_URI:mongodb+srv://saichaitanya550_db_user:IaDmgX55XJ5STsOd@bds.zczyuen.mongodb.net/}
       auto-index-creation: true
   servlet:
     multipart:
