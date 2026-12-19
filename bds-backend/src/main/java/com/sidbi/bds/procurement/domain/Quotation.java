@@ -5,6 +5,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
@@ -15,7 +16,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Document(collection = "quotations")
-@CompoundIndex(name = "ix_quotation_rfq_seller", def = "{'rfqId': 1, 'sellerId': 1}")
+@CompoundIndexes({
+    @CompoundIndex(name = "ix_quotation_rfq_seller", def = "{'rfqId': 1, 'sellerId': 1}"),
+    @CompoundIndex(name = "ix_quotation_seller_status", def = "{'sellerId': 1, 'status': 1}"),
+    @CompoundIndex(name = "ix_quotation_buyer_status", def = "{'buyerId': 1, 'status': 1}"),
+    @CompoundIndex(name = "ix_quotation_rfq_status", def = "{'rfqId': 1, 'status': 1}"),
+    @CompoundIndex(name = "ix_quotation_submitted", def = "{'submittedAt': 1}")
+})
 @Getter
 @Setter
 public class Quotation extends BaseEntity {

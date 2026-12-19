@@ -5,13 +5,19 @@ import lombok.Getter;
 import lombok.Setter;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.LocalDateTime;
 
 @Document(collection = "query_tickets")
-@CompoundIndex(name = "ix_ticket_context", def = "{'contextType': 1, 'contextId': 1}")
+@CompoundIndexes({
+    @CompoundIndex(name = "ix_ticket_context", def = "{'contextType': 1, 'contextId': 1}"),
+    @CompoundIndex(name = "ix_ticket_type_status", def = "{'ticketType': 1, 'status': 1}"),
+    @CompoundIndex(name = "ix_ticket_escalated_status", def = "{'escalated': 1, 'status': 1}"),
+    @CompoundIndex(name = "ix_ticket_status_due", def = "{'status': 1, 'dueAt': 1}")
+})
 @Getter
 @Setter
 public class QueryTicket extends BaseEntity {

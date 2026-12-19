@@ -32,6 +32,8 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
+import org.bson.Document;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -248,22 +250,21 @@ public class ListingService {
         for (ListingStatus status : ListingStatus.values()) {
             byStatus.put(status.name(), 0L);
         }
-        long total = 0;
-        for (ListingStatus status : ListingStatus.values()) {
-            Query q = Query.query(new Criteria().andOperator(
-                    Criteria.where("sellerId").is(sellerId),
-                    Criteria.where("status").is(status)));
-            long count = mongoTemplate.count(q, ServiceListing.class);
-            byStatus.put(status.name(), count);
+        long total = 0, views = 0, enquiries = 0;
+        for (Document doc : mongoTemplate.aggregate(
+                Aggregation.newAggregation(
+                        Aggregation.match(Criteria.where("sellerId").is(sellerId)),
+                        Aggregation.group("status")
+                                .count().as("count")
+                                .sum("viewCount").as("views")
+                                .sum("enquiryCount").as("enquiries")
+                ), ServiceListing.class, Document.class).getMappedResults()) {
+            String status = String.valueOf(doc.get("_id"));
+            long count = ((Number) doc.get("count")).longValue();
+            byStatus.put(status, count);
             total += count;
-        }
-        long views = 0;
-        long enquiries = 0;
-        List<ServiceListing> all = mongoTemplate.find(
-                Query.query(Criteria.where("sellerId").is(sellerId)), ServiceListing.class);
-        for (ServiceListing l : all) {
-            views += l.getViewCount();
-            enquiries += l.getEnquiryCount();
+            views += ((Number) doc.get("views")).longValue();
+            enquiries += ((Number) doc.get("enquiries")).longValue();
         }
         long pending = byStatus.get("SUBMITTED") + byStatus.get("UNDER_REVIEW");
         return new ListingDtos.SellerListingStats(total, byStatus.get("APPROVED"), pending, views, enquiries, byStatus);

@@ -26,6 +26,8 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
+import org.bson.Document;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.ResponseEntity;
@@ -194,21 +196,24 @@ public class ModerationService {
             byStatus.put(s.name(), 0L);
         }
         long total = 0;
-        for (ListingStatus s : ListingStatus.values()) {
-            long count = listingRepository.countByStatus(s);
-            byStatus.put(s.name(), count);
+        for (Document doc : mongoTemplate.aggregate(
+                Aggregation.newAggregation(Aggregation.group("status").count().as("count")),
+                ServiceListing.class, Document.class).getMappedResults()) {
+            String status = String.valueOf(doc.get("_id"));
+            long count = ((Number) doc.get("count")).longValue();
+            byStatus.put(status, count);
             total += count;
         }
-        // Count by category using aggregation
         List<ListingDtos.CountItem> byCategory = new ArrayList<>();
-        // Simple approach: get all approved listings and group by categoryName
-        List<ServiceListing> approved = mongoTemplate.find(
-                Query.query(Criteria.where("status").is(ListingStatus.APPROVED)), ServiceListing.class);
-        Map<String, Long> catCounts = new LinkedHashMap<>();
-        for (ServiceListing l : approved) {
-            catCounts.merge(l.getCategoryName() != null ? l.getCategoryName() : "Unknown", 1L, Long::sum);
+        for (Document doc : mongoTemplate.aggregate(
+                Aggregation.newAggregation(
+                        Aggregation.match(Criteria.where("status").is(ListingStatus.APPROVED)),
+                        Aggregation.group("categoryName").count().as("count"),
+                        Aggregation.sort(Sort.by(Sort.Direction.DESC, "count"))
+                ), ServiceListing.class, Document.class).getMappedResults()) {
+            String name = doc.get("_id") == null ? "Unknown" : String.valueOf(doc.get("_id"));
+            byCategory.add(new ListingDtos.CountItem(name, ((Number) doc.get("count")).longValue()));
         }
-        catCounts.forEach((name, count) -> byCategory.add(new ListingDtos.CountItem(name, count)));
 
         long publicCount = byStatus.get("APPROVED");
         long activeSellers = sellerRepository.countByActiveTrue();

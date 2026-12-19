@@ -4,6 +4,8 @@ import com.sidbi.bds.common.audit.BaseEntity;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
@@ -12,6 +14,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Document(collection = "work_orders")
+@CompoundIndexes({
+    @CompoundIndex(name = "ix_wo_seller_status", def = "{'sellerId': 1, 'status': 1}"),
+    @CompoundIndex(name = "ix_wo_buyer_status", def = "{'buyerId': 1, 'status': 1}"),
+    @CompoundIndex(name = "ix_wo_engagement_created", def = "{'engagementId': 1, 'createdAt': 1}")
+})
 @Getter
 @Setter
 public class WorkOrder extends BaseEntity {
@@ -39,6 +46,7 @@ public class WorkOrder extends BaseEntity {
     @Indexed
     private String buyerId;
 
+    @Indexed
     private ProcEnums.WorkOrderStatus status;
 
     private String requestRemarks;

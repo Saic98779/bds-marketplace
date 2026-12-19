@@ -5,6 +5,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
@@ -12,7 +13,11 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Document(collection = "service_listings")
-@CompoundIndex(name = "ix_listing_status", def = "{'status': 1}")
+@CompoundIndexes({
+    @CompoundIndex(name = "ix_listing_status", def = "{'status': 1}"),
+    @CompoundIndex(name = "ix_listing_seller_status", def = "{'sellerId': 1, 'status': 1}"),
+    @CompoundIndex(name = "ix_listing_updated", def = "{'updatedAt': 1}")
+})
 @Getter
 @Setter
 public class ServiceListing extends BaseEntity {

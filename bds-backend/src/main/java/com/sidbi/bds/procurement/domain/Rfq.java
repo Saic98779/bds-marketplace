@@ -4,6 +4,8 @@ import com.sidbi.bds.common.audit.BaseEntity;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
@@ -12,6 +14,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Document(collection = "rfqs")
+@CompoundIndexes({
+    @CompoundIndex(name = "ix_rfq_buyer_status", def = "{'buyerId': 1, 'status': 1}"),
+    @CompoundIndex(name = "ix_rfq_status_deadline", def = "{'status': 1, 'submissionDeadline': 1}"),
+    @CompoundIndex(name = "ix_rfq_created", def = "{'createdAt': 1}")
+})
 @Getter
 @Setter
 public class Rfq extends BaseEntity {

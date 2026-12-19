@@ -28,6 +28,8 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
+import org.bson.Document;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,10 +39,12 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -285,10 +289,14 @@ public class RfqService {
         long total = mongoTemplate.count(query, Rfq.class);
         List<Rfq> content = mongoTemplate.find(query.with(pageable), Rfq.class);
         Page<Rfq> result = new PageImpl<>(content, pageable, total);
+        List<String> rfqIds = content.stream().map(Rfq::getId).toList();
+        Map<String, Long> qCounts = quotationCounts(rfqIds);
+        Map<String, RfqInvitation> invBySeller = sellerId == null ? Map.of() : sellerInvitationsByRfq(rfqIds, sellerId);
+        Map<String, Quotation> qtBySeller = sellerId == null ? Map.of() : latestSellerQuotationsByRfq(rfqIds, sellerId);
         return PageResponse.of(result, r -> mapper.rfq(r, 0,
-                quotationRepository.countByRfqIdAndStatusIn(r.getId(), ProcEnums.QuotationStatus.VISIBLE_TO_BUYER),
-                sellerId == null ? null : invitationRepository.findByRfqIdAndSellerId(r.getId(), sellerId).orElse(null),
-                sellerId == null ? null : quotationRepository.findFirstByRfqIdAndSellerIdOrderByIdDesc(r.getId(), sellerId).orElse(null)));
+                qCounts.getOrDefault(r.getId(), 0L),
+                invBySeller.get(r.getId()),
+                qtBySeller.get(r.getId())));
     }
 
     @Transactional
@@ -379,9 +387,12 @@ public class RfqService {
         long total = mongoTemplate.count(query, Rfq.class);
         List<Rfq> content = mongoTemplate.find(query.with(pageable), Rfq.class);
         Page<Rfq> result = new PageImpl<>(content, pageable, total);
+        List<String> rfqIds = content.stream().map(Rfq::getId).toList();
+        Map<String, Long> qCounts = quotationCounts(rfqIds);
+        Map<String, Long> iCounts = invitationCounts(rfqIds);
         return PageResponse.of(result, r -> mapper.rfq(r,
-                (int) invitationRepository.countByRfqId(r.getId()),
-                quotationRepository.countByRfqIdAndStatusIn(r.getId(), ProcEnums.QuotationStatus.VISIBLE_TO_BUYER),
+                (int) (long) iCounts.getOrDefault(r.getId(), 0L),
+                qCounts.getOrDefault(r.getId(), 0L),
                 null, null));
     }
 
@@ -563,5 +574,54 @@ public class RfqService {
 
     private static String nzs(String value) {
         return value == null ? "" : value;
+    }
+
+    private Map<String, Long> quotationCounts(List<String> rfqIds) {
+        if (rfqIds.isEmpty()) return Map.of();
+        Map<String, Long> result = new HashMap<>();
+        for (Document doc : mongoTemplate.aggregate(
+                Aggregation.newAggregation(
+                        Aggregation.match(new Criteria().andOperator(
+                                Criteria.where("rfqId").in(rfqIds),
+                                Criteria.where("status").in(ProcEnums.QuotationStatus.VISIBLE_TO_BUYER)
+                        )),
+                        Aggregation.group("rfqId").count().as("count")
+                ), Quotation.class, Document.class).getMappedResults()) {
+            result.put(String.valueOf(doc.get("_id")), ((Number) doc.get("count")).longValue());
+        }
+        return result;
+    }
+
+    private Map<String, Long> invitationCounts(List<String> rfqIds) {
+        if (rfqIds.isEmpty()) return Map.of();
+        Map<String, Long> result = new HashMap<>();
+        for (Document doc : mongoTemplate.aggregate(
+                Aggregation.newAggregation(
+                        Aggregation.match(Criteria.where("rfqId").in(rfqIds)),
+                        Aggregation.group("rfqId").count().as("count")
+                ), RfqInvitation.class, Document.class).getMappedResults()) {
+            result.put(String.valueOf(doc.get("_id")), ((Number) doc.get("count")).longValue());
+        }
+        return result;
+    }
+
+    private Map<String, RfqInvitation> sellerInvitationsByRfq(List<String> rfqIds, String sellerId) {
+        return mongoTemplate.find(
+                Query.query(new Criteria().andOperator(
+                        Criteria.where("rfqId").in(rfqIds),
+                        Criteria.where("sellerId").is(sellerId)
+                )), RfqInvitation.class).stream()
+                .collect(Collectors.toMap(RfqInvitation::getRfqId, i -> i, (a, b) -> a));
+    }
+
+    private Map<String, Quotation> latestSellerQuotationsByRfq(List<String> rfqIds, String sellerId) {
+        Map<String, Quotation> result = new HashMap<>();
+        mongoTemplate.find(
+                Query.query(new Criteria().andOperator(
+                        Criteria.where("rfqId").in(rfqIds),
+                        Criteria.where("sellerId").is(sellerId)
+                )).with(Sort.by(Sort.Direction.DESC, "id")),
+                Quotation.class).forEach(q -> result.putIfAbsent(q.getRfqId(), q));
+        return result;
     }
 }

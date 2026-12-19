@@ -31,7 +31,9 @@ import com.sidbi.bds.procurement.repository.WorkOrderRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.bson.Document;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -141,7 +143,8 @@ public class EngagementService {
         long total = mongoTemplate.count(query, Engagement.class);
         List<Engagement> content = mongoTemplate.find(query.with(pageable), Engagement.class);
         Page<Engagement> result = new PageImpl<>(content, pageable, total);
-        return PageResponse.of(result, e -> mapper.engagement(e, latestWorkOrderStatus(e.getId())));
+        Map<String, WorkOrderStatus> woStatuses = latestWorkOrderStatuses(content.stream().map(Engagement::getId).toList());
+        return PageResponse.of(result, e -> mapper.engagement(e, woStatuses.get(e.getId())));
     }
 
     @Transactional(readOnly = true)
@@ -513,9 +516,24 @@ public class EngagementService {
         updateRepository.save(update);
     }
 
-    private WorkOrderStatus latestWorkOrderStatus(String engagementId) {
-        List<WorkOrder> list = workOrderRepository.findByEngagementIdOrderByCreatedAtDesc(engagementId);
-        return list.isEmpty() ? null : list.getFirst().getStatus();
+    private Map<String, WorkOrderStatus> latestWorkOrderStatuses(List<String> engagementIds) {
+        if (engagementIds.isEmpty()) return Map.of();
+        Map<String, WorkOrderStatus> result = new HashMap<>();
+        for (Document doc : mongoTemplate.aggregate(
+                Aggregation.newAggregation(
+                        Aggregation.match(Criteria.where("engagementId").in(engagementIds)),
+                        Aggregation.sort(Sort.by(Sort.Direction.DESC, "createdAt")),
+                        Aggregation.group("engagementId").first("status").as("status")
+                ), WorkOrder.class, Document.class).getMappedResults()) {
+            String engagementId = String.valueOf(doc.get("_id"));
+            Object statusVal = doc.get("status");
+            if (statusVal != null) {
+                try {
+                    result.put(engagementId, WorkOrderStatus.valueOf(String.valueOf(statusVal)));
+                } catch (IllegalArgumentException ignored) {}
+            }
+        }
+        return result;
     }
 
     Engagement engagement(String id) {
