@@ -55,7 +55,7 @@ springdoc:
 
 bds:
   web:
-    allowed-origins: ${BDS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost}
+    allowed-origins: ${BDS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost,https://marketplace.metaversedu.in}
     auth-requests-per-minute: ${BDS_AUTH_RATE:60}
     api-requests-per-minute: ${BDS_API_RATE:1200}
   security:
