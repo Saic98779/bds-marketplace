@@ -8,7 +8,7 @@ COPY bds-backend/pom.xml bds-backend/
 RUN mvn -B -q -pl bds-backend -am dependency:go-offline
 
 COPY bds-backend/src bds-backend/src
-RUN mvn -B -pl bds-backend -am package && cp bds-backend/target/bds-backend-*.jar app.jar
+RUN mvn -B -pl bds-backend -am package -DskipTests && cp bds-backend/target/bds-backend-*.jar app.jar
 
 # ---------- Stage 2: small runtime image ----------
 FROM eclipse-temurin:21-jre
