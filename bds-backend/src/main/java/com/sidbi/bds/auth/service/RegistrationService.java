@@ -96,7 +96,7 @@ public class RegistrationService {
     @Transactional
     public AuthDtos.RegistrationResponse registerBuyer(BuyerDtos.BuyerRegistrationRequest request) {
         String password = selfRegistrationChecks(request.email(), request.password(), request.emailOtp(), request.declarationAccepted());
-        User user = createBuyer(request, password, null, properties.isBuyerAutoApprove());
+        User user = createBuyer(request, password, null, true);
         record(user.getId(), Enums.VerificationAction.SUBMITTED, null, user.getStatus(), "Purchaser registration submitted", user.getId(), user.getFullName());
         notificationClient.notify(user.getId(), "BUYER_REGISTERED", "REGISTRATION", "/buyer/dashboard",
                 Map.of("name", user.getFullName(), "reference", user.getReferenceNo(), "organisation", request.organisationName()));
