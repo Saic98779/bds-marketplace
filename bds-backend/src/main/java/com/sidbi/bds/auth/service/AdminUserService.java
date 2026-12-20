@@ -128,18 +128,6 @@ public class AdminUserService {
         if (user.getStatus() != Enums.UserStatus.PENDING_VERIFICATION && user.getStatus() != Enums.UserStatus.INFO_REQUESTED) {
             throw BusinessException.conflict("Only pending applications can be approved");
         }
-        if (user.getRole() == Role.SELLER && user.getCreatedByAdmin() == null) {
-            SellerProfile profile = sellerProfileRepository.findByUserId(userId).orElseThrow();
-            List<SellerDocument> docs = documentService.list(userId);
-            List<String> missing = mapper.checklist(profile, docs).stream()
-                    .filter(c -> c.mandatory() && !c.uploaded())
-                    .map(c -> c.documentType().name())
-                    .toList();
-            if (!missing.isEmpty()) {
-                throw BusinessException.unprocessable("Mandatory documents missing: " + String.join(", ", missing)
-                        + ". Request additional information from the applicant.");
-            }
-        }
         AuthUser admin = CurrentUser.get();
         Enums.UserStatus previous = user.getStatus();
         user.setStatus(Enums.UserStatus.ACTIVE);

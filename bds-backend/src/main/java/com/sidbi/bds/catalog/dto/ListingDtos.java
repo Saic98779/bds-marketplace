@@ -22,10 +22,10 @@ public final class ListingDtos {
 
     public record ListingRequest(
             @NotBlank @Size(min = 5, max = 200) String title,
-            @NotNull String categoryId,
+            String categoryId,
             String subcategoryId,
             @Size(max = 500) String shortDescription,
-            @NotBlank @Size(min = 20, max = 4000) String description,
+            @Size(max = 4000) String description,
             @Size(max = 4000) String scopeOfWork,
             @Size(max = 4000) String deliverables,
             @Size(max = 4000) String methodology,

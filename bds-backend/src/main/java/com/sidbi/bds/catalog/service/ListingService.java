@@ -271,21 +271,23 @@ public class ListingService {
     }
 
     void apply(ServiceListing listing, ListingDtos.ListingRequest request) {
-        ServiceCategory category = categoryService.category(request.categoryId());
-        if (!category.isActive()) {
-            throw BusinessException.badRequest("Selected category is not active");
-        }
-        ServiceSubcategory subcategory = null;
-        if (request.subcategoryId() != null) {
-            subcategory = subcategoryRepository.findByIdAndCategoryId(request.subcategoryId(), category.getId())
-                    .orElseThrow(() -> BusinessException.badRequest("Subcategory does not belong to the selected category"));
-        }
         listing.setTitle(request.title().trim());
-        listing.setCategoryId(category.getId());
-        listing.setCategoryName(category.getName());
-        listing.setCategoryIcon(category.getIcon());
-        listing.setSubcategoryId(subcategory != null ? subcategory.getId() : null);
-        listing.setSubcategoryName(subcategory != null ? subcategory.getName() : null);
+        if (request.categoryId() != null) {
+            ServiceCategory category = categoryService.category(request.categoryId());
+            if (!category.isActive()) {
+                throw BusinessException.badRequest("Selected category is not active");
+            }
+            ServiceSubcategory subcategory = null;
+            if (request.subcategoryId() != null) {
+                subcategory = subcategoryRepository.findByIdAndCategoryId(request.subcategoryId(), category.getId())
+                        .orElseThrow(() -> BusinessException.badRequest("Subcategory does not belong to the selected category"));
+            }
+            listing.setCategoryId(category.getId());
+            listing.setCategoryName(category.getName());
+            listing.setCategoryIcon(category.getIcon());
+            listing.setSubcategoryId(subcategory != null ? subcategory.getId() : null);
+            listing.setSubcategoryName(subcategory != null ? subcategory.getName() : null);
+        }
         listing.setShortDescription(request.shortDescription());
         listing.setDescription(request.description());
         listing.setScopeOfWork(request.scopeOfWork());
@@ -347,6 +349,12 @@ public class ListingService {
 
     private void validateForSubmission(ServiceListing listing) {
         List<String> missing = new ArrayList<>();
+        if (blank(listing.getCategoryId())) {
+            missing.add("category");
+        }
+        if (blank(listing.getDescription()) || listing.getDescription().length() < 20) {
+            missing.add("description (minimum 20 characters)");
+        }
         if (blank(listing.getScopeOfWork())) {
             missing.add("scope of work");
         }
@@ -356,6 +364,9 @@ public class ListingService {
         if (listing.getDeliveryMode() != null && listing.getDeliveryMode() != com.sidbi.bds.catalog.domain.CatalogEnums.DeliveryMode.ONLINE
                 && blank(listing.getServiceLocations()) && blank(listing.getState())) {
             missing.add("service location");
+        }
+        if (!missing.isEmpty()) {
+            throw BusinessException.unprocessable("Complete the following before submitting for approval: " + String.join(", ", missing));
         }
         ServiceCategory category = categoryService.category(listing.getCategoryId());
         for (String field : Csv.split(category.getMandatoryFields())) {
